@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <SPI.h>
 #include <LittleFS.h>
+#include <mdns.h>
 #include <ESPmDNS.h>
 #include <AsyncWiFiManager.h>
 #include <EspSNTPTimeSync.h>
@@ -23,7 +24,7 @@
 #endif
 #include <ConfigItem.h>
 #include <EEPROMConfig.h>
-#include <ImprovWiFi.h>
+#include <ImprovWiFiDevice.h>
 #include <eSPI_Menu.h>
 
 #include "TFTs.h"
@@ -1219,6 +1220,24 @@ void setAPPassword(const String &value) {
 	broadcastToWebUI(apPassword);	// Also puts back anything refused
 }
 
+bool updateMdnsHostnameIfRunning(const char* newHostname, const char* instanceName = nullptr) {
+    if (!newHostname || strlen(newHostname) == 0) {
+        return false;
+    }
+
+    // Updates the hostname in place if mDNS is running.
+    // Returns ESP_ERR_INVALID_STATE (and does NOT start mDNS) if it isn't running.
+    if (mdns_hostname_set(newHostname) != ESP_OK) {
+        return false;
+    }
+
+    if (instanceName != nullptr) {
+        mdns_instance_name_set(instanceName);
+    }
+
+    return true;
+}
+
 // A name that works everywhere the hostname is used: DHCP, mDNS and the web UI's JSON. Letters, digits
 // and hyphens, without a hyphen at either end.
 bool validHostname(const String &name) {
@@ -1283,7 +1302,7 @@ void updateValue(int screen, String pair) {
 		item->notify();
 		if (_key == "hostname") {
 			config.commit();
-			ESP.restart();
+			updateMdnsHostnameIfRunning(hostName.value.c_str(), hostName.value.c_str());
 		}
 	} else if (_key == "get_weather") {
 		uint32_t value = WEATHER_UPDATE;
@@ -1992,16 +2011,46 @@ void setWiFiCredentials(const char *ssid, const char *password)
 	wifiManager->connect();
 }
 
+class EleksTubeImprovWiFiDevice : public ImprovWiFiDevice {
+public:
+	EleksTubeImprovWiFiDevice(const char *deviceName, const char *deviceType, const char *deviceId, const char *deviceSecret)
+		: ImprovWiFiDevice(deviceName, deviceType, deviceId, deviceSecret) {}
+protected:
+    void connectWiFi(const char *ssid, const char *password) override {
+        setWiFiCredentials(ssid, password);
+    }
+
+    bool getHostName(String &hostName) override {
+        hostName = ::hostName.value;
+        return true;
+    }
+
+    /**
+     * Override the setHostName method to save the device's hostname to preferences.
+     * This method is called when the device receives a SET_HOSTNAME command from the Improv protocol.
+     */
+    improv::Error setHostName(const char *hostName) override {
+		::hostName = hostName;
+		::hostName.put();
+		config.commit();
+		updateMdnsHostnameIfRunning(hostName, hostName);
+        if (WiFi.isConnected()) {
+            WiFi.disconnect();
+		}
+		wifiManager->setHostname(hostName);
+		wifiManager->connect();
+
+        return improv::Error::ERROR_NONE;
+    }
+};
+
 void improvTaskFn(void *pArg) {
-	ImprovWiFi improvWiFi(
+	EleksTubeImprovWiFiDevice improvWiFi(
         manifest[0],
         manifest[1],
         manifest[2],
         manifest[3]
 	);
-
-	improvWiFi.setInfoCallback([](const char *msg) {tfts->setStatus(msg);});
-	improvWiFi.setWiFiCallback(setWiFiCredentials);
 
 	DEBUG("Running improv");
 
