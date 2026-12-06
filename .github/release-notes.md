@@ -24,7 +24,7 @@ NOTE: littlefs8MB-$version$.bin, bootloader8MB.bin and partitions8MB.bin are onl
 | IPSTube (H401/H402) | `firmware-ipstube-$version$.bin` |
 | IPSTube with hardware dimming | `firmware-ipstube_dim-$version$.bin` |
 | IPSTube Gen3 | `firmware-ipstube_gen3-$version$.bin` |
-| Marveltubes | `firmware-ipstube_marveltubes-$version$.bin` |
+| Marveltubes | `firmware-marveltubes-$version$.bin` |
 
 Some clocks sold as an EleksTube IPS V2 need the V1 firmware. If every display shows the same digit after installing, install the other EleksTube version's firmware file.
 
