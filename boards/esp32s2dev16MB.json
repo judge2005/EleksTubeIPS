@@ -27,7 +27,7 @@
     "arduino",
     "espidf"
   ],
-  "name": "Espressif ESP32-S2 Wroom Module - MarvelTubes",
+  "name": "Espressif ESP32-S2 Wrover Module - MarvelTubes",
   "upload": {
     "flash_size": "16MB",
     "maximum_ram_size": 327680,

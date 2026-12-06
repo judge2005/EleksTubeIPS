@@ -73,7 +73,7 @@ IRAMPtrArray<const char*> manifest {
 #elif defined(HARDWARE_IPSTube_DIM_CLOCK)
 	"IPSTube Clock With Hardware Dimming, Replacement Firmware",
 #elif defined(HARDWARE_MARVELTUBES_CLOCK)
-	"MarvellTubes Clock Replacement Firmware",
+	"Marveltubes Clock Replacement Firmware",
 #elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
 	"IPSTube Gen3 Clock Replacement Firmware",
 #else
@@ -2400,6 +2400,11 @@ void setup() {
 	/*
 	* setup() runs on core 1
 	*/
+	if (psramFound()) {
+		// So we don't run out of heap on s2 boards
+		heap_caps_malloc_extmem_enable(512);
+	}
+
 	Serial.begin(115200);
 	Serial.setDebugOutput(false);
 	TLSArena::init();	// Before the weather task can use TLS
