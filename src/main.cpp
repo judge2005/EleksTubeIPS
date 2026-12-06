@@ -1074,12 +1074,14 @@ IRAMPtrArray<WSHandler*> wsHandlers {
 void infoCallback() {
 	wsInfoHandler.setSsid(ssid);
 	wsInfoHandler.setMqttId(mqttId);
-	// wsInfoHandler.setBlankingMonitor(&blankingMonitor);
 	wsInfoHandler.setDescription(manifest[0]);
 	wsInfoHandler.setRevision(manifest[1]);
 	wsInfoHandler.setUptime(uptime.uptime());
 
-	wsInfoHandler.setRTCState(rtcTimeSync->lostPower() ? "Check battery" : "&nbsp;");
+	const char* rtcState = rtcTimeSync->lostPower() ? "Check battery" : rtcTimeSync->getStats().lastFailedMessage.c_str();
+	DEBUG(rtcState);
+
+	wsInfoHandler.setRTCState(rtcState);
 
 	wsInfoHandler.setFSSize(String(fsTotalBytes()));
 	wsInfoHandler.setFSFree(String(fsFreeBytes()));

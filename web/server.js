@@ -202,6 +202,7 @@ var state = {
 		'description' : "IPSTube Clock With Hardware Dimming, Replacement Firmware",
 		'esp_boot_version' : "1234",
 		'esp_free_heap' : "5678",
+		'esp_free_iram_heap' : "9012",
 		'esp_sketch_size' : "90123",
 		'esp_sketch_space' : "4567",
 		'esp_flash_size' : "8901",
