@@ -390,6 +390,9 @@ IRAMPtrArray<BaseConfigItem*> passwordSet {
 
 CompositeConfigItem passwordConfig("passwords", 0, passwordSet);
 
+// Settings added after 2.1.16. Number of LEDs.
+IntConfigItem ledCount("led_count", NUM_LEDS);
+
 // All configurations
 IRAMPtrArray<BaseConfigItem*> configSetRoot {
 	&globalConfig,
@@ -404,6 +407,7 @@ IRAMPtrArray<BaseConfigItem*> configSetRoot {
 	&webLoginConfig,
 	&accessPointConfig,
 	&passwordConfig,
+	&Backlights::getLEDCount(),
 	0
 };
 
@@ -1750,7 +1754,28 @@ static void addEtag(AsyncWebServerResponse *response, const String &etag) {
 	}
 }
 
+// Sets or reads the number of LEDs, e.g. curl -d value=12 http://<clock>/led_count
+// Replies with the current count, so a GET just reads it.
+void ledCountHandler(AsyncWebServerRequest *request) {
+	if (request->hasArg("value")) {
+		int count = request->arg("value").toInt();
+		if (count < 6 || count > 255) {
+			request->send(400, "text/plain", "The value must be between 6 and 255\n");
+			return;
+		}
+		ByteConfigItem &ledCount = Backlights::getLEDCount();
+		if (ledCount.value != count) {
+			ledCount = (byte)count;
+			ledCount.put();
+		}
+	}
+
+	request->send(200, "text/plain", String(Backlights::getLEDCount().value) + "\n");
+}
+
 void configureWebServer() {
+	server->on("/led_count", HTTP_GET, ledCountHandler);
+
 	// Before serveStatic(), which would find the copies in the filesystem
 	for (const SettingsPage &page : settingsPages) {
 		server->on(page.url, HTTP_GET, [&page](AsyncWebServerRequest *request) {
@@ -1989,6 +2014,11 @@ void ledTaskFn(void *pArg) {
 	backlights->begin();
 
 	while (true) {
+		uint8_t count = Backlights::getLEDCount().value;
+		if (backlights->getLEDCount() != count) {
+			backlights->begin();
+		}
+
 		if (ipsClock != NULL) {
 			if (ipsClock->clockOn()) {
 				backlights->setOn(true);
@@ -2083,112 +2113,34 @@ void commitEEPROMTaskFn(void *pArg) {
 // recognises by a checksum of their names. Settings added since then are stored after the others,
 // so if EEPROM holds an earlier set, keep it and just add the new settings.
 void upgradeEEPROM() {
-	unsigned int checksum = 0;
-	EEPROM.get(0, checksum);
+	unsigned int storedChecksum = 0;
+	EEPROM.get(0, storedChecksum);
 
-	// 2.0.2 and earlier
-	IRAMPtrArray<BaseConfigItem*> set202 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		0
-	};
-	CompositeConfigItem config202("root", 0, set202);
+	// Already up to date (or blank EEPROM, which config.init() handles)
+	if (storedChecksum == rootConfig.getChecksum(0)) {
+		return;
+	}
 
-	// 2.0.3
-	IRAMPtrArray<BaseConfigItem*> set203 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		0
-	};
-	CompositeConfigItem config203("root", 0, set203);
+	// Start with "root"'s own base checksum (index = 0)
+	unsigned int runningChecksum = rootConfig.BaseConfigItem::getChecksum(0);
+	bool matched = false;
 
-	// 2.0.5
-	IRAMPtrArray<BaseConfigItem*> set205 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		0
-	};
-	CompositeConfigItem config205("root", 0, set205);
+	for (int i = 0; rootConfig.value[i] != 0; i++) {
+		if (matched) {
+			// Already matched the older version in EEPROM; write defaults for all newer items
+			rootConfig.value[i]->put();
+			continue;
+		}
 
-	// 2.0.7
-	IRAMPtrArray<BaseConfigItem*> set207 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		&webLoginConfig,
-		0
-	};
-	CompositeConfigItem config207("root", 0, set207);
+		// Accumulate this item's checksum just like CompositeConfigItem::getChecksum(0) does
+		runningChecksum += rootConfig.value[i]->getChecksum(i) ^ 0;
 
-	// 2.1.13
-	IRAMPtrArray<BaseConfigItem*> set2113 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		&webLoginConfig,
-		&accessPointConfig,
-		0
-	};
-	CompositeConfigItem config2113("root", 0, set2113);
+		if (runningChecksum == storedChecksum) {
+			matched = true;
+		}
+	}
 
-	if (checksum == config202.getChecksum(0)) {
-		networkConfig.put();
-		cycleConfig.put();
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config203.getChecksum(0)) {
-		cycleConfig.put();
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config205.getChecksum(0)) {
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config207.getChecksum(0)) {
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config2113.getChecksum(0)) {
-		passwordConfig.put();
+	if (matched) {
 		EEPROM.put(0, rootConfig.getChecksum(0));
 		config.commit();
 	}

@@ -5,11 +5,10 @@ boolean Backlights::backlightState = false;
 byte Backlights::backlightHue = 128;
 byte Backlights::backlightSaturation = 255;
 byte Backlights::backlightBrightness = 255;
-#if (NUM_LEDS > 6)
 byte Backlights::underlightHue = 128;
 byte Backlights::underlightSaturation = 128;
 byte Backlights::underlightBrightness = 128;
-#endif
+
 
 // The web UI limits the speed to 1-20 but MQTT can send anything, and 21 would make
 // rainbow and aurora divide by zero
@@ -17,9 +16,13 @@ static uint8_t getSpeed() {
   return constrain(Backlights::getBreathPerMin().value, 1, 20);
 }
 
-void Backlights::begin()  {
-  pixels.Begin(); // This initializes the NeoPixel library.
-  pixels.Show();
+void Backlights::begin() {
+	if (pixels != nullptr) {
+		delete pixels;
+	}
+	pixels = new NeoPixelBus<NeoGrbFeature, Neo800KbpsMethod>(getLEDCount().value, BACKLIGHTS_PIN);
+	pixels->Begin();
+	pixels->Show();
 }
 
 void Backlights::loop() {
@@ -27,12 +30,12 @@ void Backlights::loop() {
   uint8_t current_pattern = getLEDPattern();
 
   if (backlightState) {
-#if (NUM_LEDS > 6)
-    fill(backlightHue, backlightSaturation, backlightBrightness, 0, 6);
-    fill(underlightHue, underlightSaturation, underlightBrightness, 6, NUM_LEDS);
-#else
-    fill(backlightHue, backlightSaturation, backlightBrightness, 0, NUM_LEDS);
-#endif
+    if (pixels->PixelCount() > 6) {
+      fill(backlightHue, backlightSaturation, backlightBrightness, 0, 6);
+      fill(underlightHue, underlightSaturation, underlightBrightness, 6, pixels->PixelCount());
+    } else {
+      fill(backlightHue, backlightSaturation, backlightBrightness, 0, pixels->PixelCount());
+    }
     show();
   } else if (off || current_pattern == dark) {
     clear();
@@ -43,7 +46,7 @@ void Backlights::loop() {
 
     val = val * brightness / 255;
     
-    fill(getLEDHue(), getLEDSaturation(), val, 0, NUM_LEDS);
+    fill(getLEDHue(), getLEDSaturation(), val, 0, pixels->PixelCount());
     show();
   }
   else if (current_pattern == rainbow) {
@@ -66,7 +69,7 @@ void Backlights::pulsePattern() {
   uint16_t val = valAdjust * getLEDValue().value / 256;
   val = val * brightness / 255;
 
-  fill(getLEDHue(), getLEDSaturation(), val, 0, NUM_LEDS);
+  fill(getLEDHue(), getLEDSaturation(), val, 0, pixels->PixelCount());
 
   show();
 }
@@ -79,7 +82,7 @@ void Backlights::breathPattern() {
   val = val * getLEDValue().value / 256;
   val = val * brightness / 255;
 
-  fill(getLEDHue(), getLEDSaturation(), val, 0, NUM_LEDS);
+  fill(getLEDHue(), getLEDSaturation(), val, 0, pixels->PixelCount());
 
   show();
 }
@@ -93,7 +96,7 @@ void Backlights::rainbowPattern() {
 
   val = val * brightness / 255;
 
-  for (uint8_t digit=0; digit < NUM_LEDS; digit++) {
+  for (uint8_t digit=0; digit < pixels->PixelCount(); digit++) {
     // Shift the hue for this LED.
     uint16_t digitHue = (hue + digit*hue_per_digit) % 256;
  		setPixelColor(digit, digitHue, getLEDSaturation(), val);
@@ -111,7 +114,7 @@ void Backlights::auroraPattern()
 
   val = val * brightness / 255;
 
-  for (uint8_t digit=0; digit < NUM_LEDS; digit++) {
+  for (uint8_t digit=0; digit < pixels->PixelCount(); digit++) {
     // Shift the hue for this LED.
     uint16_t digitHue = (hue + digit*hue_per_led) % 256;
  		setPixelColor(digit, digitHue, getLEDSaturation(), val);
@@ -123,21 +126,21 @@ void Backlights::fill(byte hue, byte sat, byte val, byte start, byte end) {
 	RgbColor color = HsbColor((byte)(hue)/256.0, (byte)(sat)/256.0, val/256.0);
 
   for (uint8_t digit=start; digit < end; digit++) {
-		pixels.SetPixelColor(digit, colorGamma.Correct(color));
+		pixels->SetPixelColor(digit, colorGamma.Correct(color));
   }
 }
 
 void Backlights::clear() {
-  fill(0, 0, 0, 0, NUM_LEDS);
+  fill(0, 0, 0, 0, pixels->PixelCount());
 }
 
 void Backlights::show() {
-  pixels.Show();
+  pixels->Show();
 }
 
 void Backlights::setPixelColor(uint8_t digit, uint8_t hue, uint8_t sat, uint8_t val) {
     RgbColor color = HsbColor((byte)(hue)/256.0, (byte)(sat)/256.0, val/256.0);
-    pixels.SetPixelColor(digit, colorGamma.Correct(color));
+    pixels->SetPixelColor(digit, colorGamma.Correct(color));
 }
 
 const String Backlights::patterns_str[Backlights::num_patterns] = 
