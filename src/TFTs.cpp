@@ -57,7 +57,11 @@
 SemaphoreHandle_t TFTs::tftMutex = 0;
 const char *TFTs::INVALID_DIGIT = "nosuchfile";
 
+#ifdef PSRAM_SPRITE
+uint8_t *StaticSprite::output_buffer = NULL;
+#else
 uint8_t StaticSprite::output_buffer[(TFT_HEIGHT * TFT_WIDTH + 1) * sizeof(uint16_t)];
+#endif
 
 void StaticSprite::pushImageWithTransparency(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint16_t transparentColor)
 {
@@ -156,6 +160,12 @@ void StaticSprite::pushImageWithAlpha(int32_t x, int32_t y, int32_t w, int32_t h
 }
 
 void StaticSprite::init() {
+#ifdef PSRAM_SPRITE
+  if (output_buffer == NULL) {
+    output_buffer = (uint8_t*)ps_malloc((TFT_HEIGHT * TFT_WIDTH + 1) * sizeof(uint16_t));
+  }
+#endif
+
   _iwidth  = _dwidth  = _bitwidth = TFT_WIDTH;
   _iheight = _dheight = TFT_HEIGHT;
 

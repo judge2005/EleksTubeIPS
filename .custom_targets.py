@@ -20,20 +20,42 @@ def copy_and_replace(src, dest):
             dest_file.truncate()
             dest_file.write(file_contents)
 
+def get_manifest_paths():
+    pioenv = env["PIOENV"]
+    project_dir = env["PROJECT_DIR"]
+    return {
+        "fw_only_src": os.path.join(project_dir, "web", f"esp-web-tools-manifest-{pioenv}-firmware-only.json"),
+        "fw_only_dst": os.path.join(project_dir, "releases", f"esp-web-tools-manifest-{pioenv}-firmware-only.json"),
+        "full_src": os.path.join(project_dir, "web", f"esp-web-tools-manifest-{pioenv}.json"),
+        "full_dst": os.path.join(project_dir, "releases", f"esp-web-tools-manifest-{pioenv}.json"),
+    }
+
+def load_manifest():
+    paths = get_manifest_paths()
+    if not os.path.exists(paths["full_src"]):
+        return None
+    with open(paths["full_src"], "r") as file:
+        contents = re.sub(re.escape("$version$"), version, file.read())
+        return json.loads(contents)
+
 def copy_manifests_to_release(*args, **kwargs):
+    paths = get_manifest_paths()
+    if not os.path.exists(paths["full_src"]):
+        print(f"skipping {env['PIOENV']}: manifest not found")
+        return
+
     os.makedirs(os.path.join(env["PROJECT_DIR"], 'releases'), exist_ok=True)
-    src = os.path.join(env["PROJECT_DIR"], "web", "esp-web-tools-manifest-" + env["PIOENV"] + "-firmware-only.json")
-    dst = os.path.join(env["PROJECT_DIR"], 'releases', "esp-web-tools-manifest-" + env["PIOENV"] + "-firmware-only.json")
-    copy_and_replace(src, dst)
-    src = os.path.join(env["PROJECT_DIR"], "web", "esp-web-tools-manifest-" + env["PIOENV"] + ".json")
-    dst = os.path.join(env["PROJECT_DIR"], 'releases', "esp-web-tools-manifest-" + env["PIOENV"] + ".json")
-    copy_and_replace(src, dst)
+    if os.path.exists(paths["fw_only_src"]):
+        copy_and_replace(paths["fw_only_src"], paths["fw_only_dst"])
+    copy_and_replace(paths["full_src"], paths["full_dst"])
 
 def copy_firmware_to_release(*args, **kwargs):
     # Open and read the manifest
-    manifest_path = os.path.join(env["PROJECT_DIR"], 'releases', "esp-web-tools-manifest-" + env["PIOENV"] + ".json")
-    with open(manifest_path, 'r') as file:
-        manifest = json.load(file)
+    manifest = load_manifest()
+    if manifest is None:
+        return
+
+    os.makedirs(os.path.join(env["PROJECT_DIR"], 'releases'), exist_ok=True)
 
     #bootloader
     src = os.path.join(env["PROJECT_DIR"], env.GetBuildPath("$BUILD_DIR"), env.GetBuildPath("bootloader.bin"))
@@ -61,10 +83,11 @@ def copy_firmware_to_release(*args, **kwargs):
 
 def copy_fs_to_release(*args, **kwargs):
     # Open and read the manifest
-    manifest_path = os.path.join(env["PROJECT_DIR"], 'releases', "esp-web-tools-manifest-" + env["PIOENV"] + ".json")
-    with open(manifest_path, 'r') as file:
-        manifest = json.load(file)
+    manifest = load_manifest()
+    if manifest is None:
+        return
 
+    os.makedirs(os.path.join(env["PROJECT_DIR"], 'releases'), exist_ok=True)
     src = os.path.join(env["PROJECT_DIR"], env.GetBuildPath("$BUILD_DIR"), env.GetBuildPath("${ESP32_FS_IMAGE_NAME}.bin"))
     dst = os.path.join(env["PROJECT_DIR"], 'releases', manifest["builds"][0]["parts"][4]["path"])
     print(src + " " + dst)

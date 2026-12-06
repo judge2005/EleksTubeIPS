@@ -17,10 +17,12 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifndef DS1302
-#include <EspRTCTimeSync.h>
-#else
+#if defined(DS1302)
 #include <EspDS1302TimeSync.h>
+#elif defined(RX8025T)
+#include <EspRX8025TTimeSync.h>
+#else
+#include <EspRTCTimeSync.h>
 #endif
 #include <ConfigItem.h>
 #include <EEPROMConfig.h>
@@ -70,13 +72,23 @@ IRAMPtrArray<const char*> manifest {
 	"IPSTube Clock Replacement Firmware",
 #elif defined(HARDWARE_IPSTube_DIM_CLOCK)
 	"IPSTube Clock With Hardware Dimming, Replacement Firmware",
+#elif defined(HARDWARE_MARVELTUBES_CLOCK)
+	"MarvellTubes Clock Replacement Firmware",
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+	"IPSTube Gen3 Clock Replacement Firmware",
 #else
 	"Unknown clock hardware",
 #endif
 	// Firmware version, from version.py
 	FIRMWARE_VERSION,
 	// Hardware chip/variant
+#if defined(HARDWARE_MARVELTUBES_CLOCK)
+	"ESP32-S2",
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+	"ESP32-S3",
+#else
 	"ESP32",
+#endif
 	// Device name
 	"IPS Clock"
 };
@@ -124,11 +136,8 @@ AsyncWebSocket *ws = new AsyncWebSocket("/ws"); // access at ws://[esp ip]/ws
 DNSServer *dns = new DNSServer();
 AsyncWiFiManager *wifiManager = new AsyncWiFiManager(server, dns);
 TimeSync *timeSync;
-#ifndef DS1302
-RTCTimeSync *rtcTimeSync;
-#else
-DS1302TimeSync *rtcTimeSync;
-#endif
+DeviceTimeSync *rtcTimeSync;
+
 MQTTBroker *mqttBroker;
 
 Uptime uptime;
@@ -163,6 +172,10 @@ StringConfigItem hostName("hostname", 63, "novellifese");
 StringConfigItem hostName("hostname", 63, "sihai");
 #elif defined(HARDWARE_IPSTube_CLOCK) || defined (HARDWARE_IPSTube_DIM_CLOCK)
 StringConfigItem hostName("hostname", 63, "ipstube");
+#elif defined(HARDWARE_MARVELTUBES_CLOCK)
+StringConfigItem hostName("hostname", 63, "marveltubes");
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+StringConfigItem hostName("hostname", 63, "ipstubegen3");
 #else
 StringConfigItem hostName("hostname", 63, "ipsclock");
 #endif
@@ -402,22 +415,13 @@ EEPROMConfig config(rootConfig);
 void asyncTimeSetCallback(String time) {
 	DEBUG(time);
 	tfts->setStatus("NTP time received...");
-#ifndef DS1302
 	rtcTimeSync->enabled(false);
 	rtcTimeSync->setDevice();
-#else
-	rtcTimeSync->enabled(false);
-	rtcTimeSync->setDevice();
-#endif
 }
 
 void asyncTimeErrorCallback(String msg) {
 	DEBUG(msg);
-#ifndef DS1302
 	rtcTimeSync->enabled(true);
-#else
-	rtcTimeSync->enabled(true);
-#endif
 }
 
 template<class T>
@@ -1024,7 +1028,7 @@ void createSSID() {
 	uint8_t macid[6];
 	esp_efuse_mac_get_default(macid);
 	char name[16];
-	snprintf(name, sizeof(name), "EleksTube%02X%02X", macid[4], macid[5]);
+	snprintf(name, sizeof(name), "%.11s%02X%02X", hostName.value.c_str(), macid[4], macid[5]);
 	ssid = name;
 }
 
@@ -1395,11 +1399,7 @@ void timeHandler(AsyncWebServerRequest *request) {
 	DEBUG(String("Setting time from wifi manager") + wifiTime);
 
 	timeSync->setTime(wifiTime);
-#ifndef DS1302
 	rtcTimeSync->setTime(wifiTime);
-#else
-	rtcTimeSync->setTime(wifiTime);
-#endif
 
 	request->send(LittleFS, "/time.html");
 }
@@ -2236,11 +2236,17 @@ void initFromEEPROM() {
 //	rootConfig.debug(debugPrint);
 	rootConfig.get();	// Read all of the config values from EEPROM
 
+#ifdef FIXED_AP_PASSWORD
+	apPassword = "secretsauce";
+	apPassword.put();
+	config.commit();
+#else
 	if (apPassword.value.length() < 8) {	// The first start, or the first since upgrading
 		apPassword = randomAPPassword();
 		apPassword.put();
 		config.commit();
 	}
+#endif
 
 	// The browser's check is for the message. SetupServer() checks again.
 	hostnameParam = new AsyncWiFiManagerParameter("Hostname", "Hostname", hostName.value.c_str(), 63,
@@ -2447,15 +2453,15 @@ void setup() {
 	useTimeServer(NULL);	// Before the network is up, like init() itself
 	timeServer.setCallback(onTimeServerChanged);
 
-#ifndef DS1302
-	rtcTimeSync = new EspRTCTimeSync(RTC_SDA_PIN, RTC_SCL_PIN);
-	rtcTimeSync->init();
-	rtcTimeSync->enabled(true);
-#else
+#if defined(DS1302)
 	rtcTimeSync = new EspDS1302TimeSync(DS1302_IO, DS1302_SCLK, DS1302_CE);
+#elif defined(RX8025T)
+	rtcTimeSync = new EspRX8025TTimeSync(RX8025T_SDA_PIN, RX8025T_SCL_PIN);
+#else
+	rtcTimeSync = new EspRTCTimeSync(RTC_SDA_PIN, RTC_SCL_PIN);
+#endif
 	rtcTimeSync->init();
 	rtcTimeSync->enabled(true);
-#endif
 
 	mqttBroker = new MQTTBroker();
 	MQTTBroker::getHost().setCallback(onMqttParamsChanged);

@@ -1,0 +1,14 @@
+{
+    "name": "IPSTube Gen3 Replacement Firmware",
+    "version": "$version$",
+    "new_install_prompt_erase": true,
+    "builds": [
+      {
+        "chipFamily": "ESP32-S3",
+        "improv": true,
+        "parts": [
+          { "path": "firmware-ipstube_gen3-$version$.bin", "offset": 65536 }
+        ]
+      }
+    ]
+  }
