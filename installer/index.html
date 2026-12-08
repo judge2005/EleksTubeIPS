@@ -19,7 +19,7 @@
     --hover: #e8f2fb;
     --line: #d2e3f3;
     --text: #00022b;
-    --muted: #4b5a7a;
+    --muted: #59636e;
     --accent: #0855b1;
     --accent-fill: linear-gradient(135deg, #0855b1, #010e54);
     --accent-soft: rgba(8, 85, 177, .12);
@@ -190,9 +190,10 @@
   }
 
   .model {
+    position: relative;
     display: flex;
-    align-items: flex-start;
-    gap: 10px;
+    flex-direction: column;
+    gap: 8px;
     padding: 12px 14px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
@@ -200,6 +201,7 @@
     color: var(--text);
     cursor: pointer;
     box-shadow: var(--shadow);
+    text-align: center;
   }
 
   .model:hover { border-color: var(--muted); }
@@ -215,9 +217,34 @@
     outline-offset: 2px;
   }
 
-  .model input { margin: 4px 0 0; accent-color: var(--accent); }
-  .model span { display: block; }
-  .model .detail { font-size: 0.875rem; color: var(--muted); }
+  .model input {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  .model svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .model span {
+    font-weight: 600;
+    font-size: 1rem;
+    line-height: 1.25;
+    color: var(--text);
+    display: block;
+  }
+
+  .model .detail {
+    font-size: 0.82rem;
+    margin-top: 4px;
+    line-height: 1.3;
+    color: var(--muted);
+  }
 
   .options {
     display: grid;
@@ -386,7 +413,7 @@
         </g>
 
         <!-- 6 Collared Tubes (standard spacing, bottom of collar at y=58) -->
-        <g id="tubes-6-collared">
+        <g id="tubes-6-collared" class="clock-digits">
           <g transform="translate(33, 18)">
             <use href="#tube-collared"/>
             <text x="11" y="27" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#ff6b2b">1</text>
@@ -414,7 +441,7 @@
         </g>
 
         <!-- 6 Collared Tubes (raised higher for thinner EleksTube V2 & NovelLife cases; bottom of collar at y=63) -->
-        <g id="tubes-6-collared-thin">
+        <g id="tubes-6-collared-thin" class="clock-digits">
           <g transform="translate(33, 23)">
             <use href="#tube-collared"/>
             <text x="11" y="27" text-anchor="middle" font-family="monospace" font-size="14" font-weight="bold" fill="#ff6b2b">1</text>
@@ -442,31 +469,30 @@
         </g>
 
         <!-- 6 Flush Tubes (wider spacing for IPSTube chassis, no collars; bottom at y=63) -->
-        <g id="tubes-6-ipstube">
+        <g id="tubes-6-ipstube" class="clock-digits">
           <g transform="translate(24, 25)">
             <use href="#tube-flush"/>
-            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">0</text>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">1</text>
           </g>
           <g transform="translate(57, 25)">
             <use href="#tube-flush"/>
-            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">9</text>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">2</text>
           </g>
           <g transform="translate(90, 25)">
             <use href="#tube-flush"/>
-            <circle cx="11" cy="20" r="1.8" fill="#ff6b2b"/>
-            <circle cx="11" cy="28" r="1.8" fill="#ff6b2b"/>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">3</text>
           </g>
           <g transform="translate(123, 25)">
             <use href="#tube-flush"/>
-            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">3</text>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">4</text>
           </g>
           <g transform="translate(156, 25)">
             <use href="#tube-flush"/>
-            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">7</text>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">5</text>
           </g>
           <g transform="translate(189, 25)">
             <use href="#tube-flush"/>
-            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">5</text>
+            <text x="11" y="28" text-anchor="middle" font-family="monospace" font-size="14.5" font-weight="bold" fill="#ff6b2b">6</text>
           </g>
         </g>
 
@@ -626,7 +652,7 @@
           <rect x="192" y="4" width="36" height="17" rx="4" fill="#d97706"/>
           <text x="210" y="15.5" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="bold" fill="#ffffff">DIM</text>
         </svg>
-        <span><span>IPSTube with hardware dimming</span></span>
+        <span><span>IPSTube</span><span class="detail">with hardware dimming</span></span>
       </label>
       <label class="model">
         <input type="radio" name="model" value="ipstube_gen3">
@@ -779,6 +805,32 @@
     linked.checked = true;
     choose(linked.value);
   }
+
+  const digitGroups = [...document.querySelectorAll(".clock-digits")].map((g) =>
+    g.querySelectorAll("text")
+  );
+
+  function updateClockIcons() {
+    const now = new Date();
+    const digits = [
+      now.getHours(),
+      now.getMinutes(),
+      now.getSeconds()
+    ]
+      .map((n) => String(n).padStart(2, "0"))
+      .join("");
+
+    for (const texts of digitGroups) {
+      for (let i = 0; i < 6; i++) {
+        if (texts[i].textContent !== digits[i]) {
+          texts[i].textContent = digits[i];
+        }
+      }
+    }
+  }
+
+  updateClockIcons();
+  setInterval(updateClockIcons, 1000);
 </script>
 </body>
 </html>
