@@ -21,7 +21,7 @@
 #include <EspDS1302TimeSync.h>
 #elif defined(RX8025T)
 #include <EspRX8025TTimeSync.h>
-#else
+#elif !defined(NO_RTC)
 #include <EspRTCTimeSync.h>
 #endif
 #include <ConfigItem.h>
@@ -136,8 +136,9 @@ AsyncWebSocket *ws = new AsyncWebSocket("/ws"); // access at ws://[esp ip]/ws
 DNSServer *dns = new DNSServer();
 AsyncWiFiManager *wifiManager = new AsyncWiFiManager(server, dns);
 TimeSync *timeSync;
+#ifndef NO_RTC
 DeviceTimeSync *rtcTimeSync;
-
+#endif
 MQTTBroker *mqttBroker;
 
 Uptime uptime;
@@ -419,13 +420,17 @@ EEPROMConfig config(rootConfig);
 void asyncTimeSetCallback(String time) {
 	DEBUG(time);
 	tfts->setStatus("NTP time received...");
+#ifndef NO_RTC
 	rtcTimeSync->enabled(false);
 	rtcTimeSync->setDevice();
+#endif
 }
 
 void asyncTimeErrorCallback(String msg) {
 	DEBUG(msg);
+#ifndef NO_RTC
 	rtcTimeSync->enabled(true);
+#endif
 }
 
 template<class T>
@@ -758,7 +763,11 @@ void updateDisplays() {
 			case IPSClock::SLIDE_SHOW:
 				// drop through
 			default:
+#ifndef NO_RTC
 				if (timeSync->initialized() || rtcTimeSync->initialized()) {
+#else
+				if (timeSync->initialized()) {
+#endif
 					ipsClock->loop();
 					if (ipsClock->getFourDigitDisplay() == IPSClock::FOUR_WITH_WEATHER && IPSClock::getTimeOrDate().value == IPSClock::TIME) {
 						weather->drawSingleDay(ipsClock->getBrightness(), 0, 0);
@@ -778,13 +787,18 @@ static const char *const rtcBatteryText = "Check RTC battery";
 static const TFTs::DisplayStatus rtcBatteryStatus = { "Check", "RTC\nbattery", false };
 
 bool waitingForTimeWithFlatRTCBattery() {
+#ifndef NO_RTC
 	return rtcTimeSync->lostPower() && !timeSync->initialized() && !rtcTimeSync->initialized();
+#else
+	return false;
+#endif
 }
 
 // While the clock waits for the time, and once more when it comes, as on most networks that's only a few
 // seconds later. Not over any other status, such as the address the clock connected with. The access point
 // has its own statuses, and adds this one to them while the clock waits, see showAccessPoint().
 void showRTCBattery() {
+#ifndef NO_RTC
 	static bool shownWithTime = false;
 
 	if (shownWithTime || !rtcTimeSync->lostPower() || wifiManager->isAP() || tfts->hasStatus()) {
@@ -793,6 +807,7 @@ void showRTCBattery() {
 
 	shownWithTime = timeSync->initialized() || rtcTimeSync->initialized();
 	tfts->setStatus(rtcBatteryText);
+#endif
 }
 
 // While the access point is on, its name, password and address are in the status line, each on a display of
@@ -1082,11 +1097,12 @@ void infoCallback() {
 	wsInfoHandler.setRevision(manifest[1]);
 	wsInfoHandler.setUptime(uptime.uptime());
 
+#ifndef NO_RTC
 	const char* rtcState = rtcTimeSync->lostPower() ? "Check battery" : rtcTimeSync->getStats().lastFailedMessage.c_str();
 	DEBUG(rtcState);
 
 	wsInfoHandler.setRTCState(rtcState);
-
+#endif
 	wsInfoHandler.setFSSize(String(fsTotalBytes()));
 	wsInfoHandler.setFSFree(String(fsFreeBytes()));
 	TimeSync::SyncStats &syncStats = timeSync->getStats();
@@ -1405,8 +1421,9 @@ void timeHandler(AsyncWebServerRequest *request) {
 	DEBUG(String("Setting time from wifi manager") + wifiTime);
 
 	timeSync->setTime(wifiTime);
+#ifndef NO_RTC
 	rtcTimeSync->setTime(wifiTime);
-
+#endif
 	request->send(LittleFS, "/time.html");
 }
 
@@ -2416,11 +2433,14 @@ void setup() {
 	rtcTimeSync = new EspDS1302TimeSync(DS1302_IO, DS1302_SCLK, DS1302_CE);
 #elif defined(RX8025T)
 	rtcTimeSync = new EspRX8025TTimeSync(RX8025T_SDA_PIN, RX8025T_SCL_PIN);
-#else
+#elif !defined(NO_RTC)
 	rtcTimeSync = new EspRTCTimeSync(RTC_SDA_PIN, RTC_SCL_PIN);
 #endif
+
+#ifndef NO_RTC
 	rtcTimeSync->init();
 	rtcTimeSync->enabled(true);
+#endif
 
 	mqttBroker = new MQTTBroker();
 	MQTTBroker::getHost().setCallback(onMqttParamsChanged);
