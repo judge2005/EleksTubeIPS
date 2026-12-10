@@ -41,6 +41,8 @@ This firmware uses the WiFi support that your clock already has to sync the time
   * NovelLife SE
   * PCBWay 'Punkcyber'
   * IPSTube, with and without underlighting and with and without hardware dimming
+  * IPSTube gen3
+  * Marveltubes
 
 This image shows the clock running in 4 digit mode with weather forecast
 
