@@ -81,7 +81,6 @@ public:
 private:
 	CbFunc cbFunc;
 
-	// BlankTimeMonitor *pBlankingMonitor;
 	String ssid;
 	String mqttId;
     String fsSize;

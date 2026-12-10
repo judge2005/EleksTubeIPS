@@ -43,15 +43,23 @@ void WSInfoHandler::handle(AsyncWebSocketClient *client, char *data) {
 	JsonObject root = doc.to<JsonObject>();
 
 	root["type"] = "sv.init.info";
-	size_t freeHeap = ESP.getFreeHeap();
-	size_t free8bitHeap = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-	size_t freeIRAMHeap = freeHeap - free8bitHeap;
 
-	JsonVariant value = root["value"].to<JsonObject>();
-	value["esp_free_iram_heap"] = freeIRAMHeap;
+	size_t free8bitHeap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	size_t freeIRAMHeap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_EXEC);
+	size_t freePSRAM = psramFound() ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+
+	JsonObject value = root["value"].to<JsonObject>();
+
 	value["esp_free_heap"] = free8bitHeap;
-	value["esp_free_heap_min"] = heap_caps_get_minimum_free_size(MALLOC_CAP_8BIT);
-	value["esp_max_alloc_heap"] = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+	if (freeIRAMHeap > 0) {
+		value["esp_free_iram_heap"] = freeIRAMHeap;
+	}
+	if (freePSRAM > 0) {
+		value["esp_free_psram"] = freePSRAM;
+	}
+	value["esp_free_heap_min"] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	value["esp_max_alloc_heap"] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+	
 	value["esp_sketch_size"] = sketchSize(SKETCH_SIZE_TOTAL);
 	value["esp_sketch_space"] = sketchSize(SKETCH_SIZE_FREE);
 
@@ -71,18 +79,25 @@ void WSInfoHandler::handle(AsyncWebSocketClient *client, char *data) {
 	value["brightness"] = brightness;
 	value["triggered"] = triggered;
 	value["clock_on"] = clockOn;
-	value["rtc_state"] = rtcState;
+	if (rtcState.length() > 0) {
+		value["rtc_state"] = rtcState;
+	}
 	value["up_time"] = uptime;
 	value["sync_time"] = lastUpdateTime;
 	value["sync_failed_msg"] = lastFailedMessage;
 	value["sync_failed_cnt"] = failedCount;
 
-	// if (pBlankingMonitor) {
-	// 	value["on_time"] = pBlankingMonitor->onTime();
-	// 	value["off_time"] = pBlankingMonitor->offTime();
-	// }
-
 	String serializedJSON;
+
+	for (JsonPair kv : value) {
+		if (kv.value().is<const char*>()) {
+			String s = kv.value().as<const char*>();
+			if (s.indexOf('\'') != -1) {
+				s.replace("'", "\u2019");
+				kv.value().set(s);
+			}
+		}
+	}
 	serializeJson(root, serializedJSON);
 	client->text(serializedJSON);
 }

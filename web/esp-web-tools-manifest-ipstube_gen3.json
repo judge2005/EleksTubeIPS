@@ -1,0 +1,19 @@
+{
+    "name": "IPSTube Gen3 Replacement Firmware",
+    "version": "$version$",
+    "new_install_prompt_erase": true,
+    "new_install_improv_wait_time": 30,
+    "builds": [
+      {
+        "chipFamily": "ESP32-S3",
+        "improv": true,
+        "parts": [
+          { "path": "bootloader-esp32s3-8MB.bin", "offset": 0 },
+          { "path": "partitions8MB.bin", "offset": 32768 },
+          { "path": "boot_app0.bin", "offset": 57344 },
+          { "path": "firmware-ipstube_gen3-$version$.bin", "offset": 65536 },
+          { "path": "littlefs8MB-$version$.bin", "offset": 1572864 }
+        ]
+      }
+    ]
+  }

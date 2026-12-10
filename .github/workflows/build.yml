@@ -1,4 +1,4 @@
-# Builds every clock in platformio.ini with its filesystem image, then checks the files together.
+# Builds every clock with a manifest in web/ with its filesystem image, then checks the files together.
 # CI and Release both call this, so a release is built the same way as every pull request.
 
 name: Build
@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - id: list
-        run: echo "clocks=$(sed -n 's/^\[env:\(.*\)\]$/\1/p' platformio.ini | jq -Rcn '[inputs]')" >> "$GITHUB_OUTPUT"
+        run: echo "clocks=$(ls web/esp-web-tools-manifest-*.json | sed -n 's|^web/esp-web-tools-manifest-\(.*\)\.json$|\1|p' | grep -v -- '-firmware-only$' | jq -Rcn '[inputs]')" >> "$GITHUB_OUTPUT"
 
   clock:
     name: ${{ matrix.clock }}

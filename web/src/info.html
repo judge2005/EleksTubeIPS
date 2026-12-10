@@ -1,6 +1,42 @@
         <div data-role="page" id="Info">
             <link rel="stylesheet" href="/theme.css">
             <script src="/theme.js"></script>
+			<script>
+			(function () {
+				if (typeof window.updateElements === "function" && !window.updateElements._infoPatched) {
+					var origUpdateElements = window.updateElements;
+
+					window.updateElements = function (values) {
+						var isInfoPage = $("#Info").hasClass("ui-page-active") || $("#clock-info").length > 0;
+
+						if (isInfoPage && values && typeof values === "object") {
+							// 1. Render #clock-info cells safely with .text() and delete them from `values`
+							//    so the old app.html never runs its unsafe [value='...'] selector or .html() on them
+							Object.keys(values).forEach(function (key) {
+								var $cell = $("#clock-info #" + key);
+								if ($cell.length > 0) {
+									$cell.text(values[key]);
+									delete values[key];
+								}
+							});
+
+							// 2. Remove any optional rows that were not populated by this payload
+							$("#clock-info tbody tr.optional-row").each(function () {
+								if ($(this).find("td").text().trim() === "...") {
+									$(this).remove();
+								}
+							});
+						}
+
+						// Pass any remaining keys (or non-Info page payloads) to original updateElements
+						origUpdateElements.call(this, values);
+					};
+
+					window.updateElements._infoPatched = true;
+				}
+			})();
+			</script>
+
             <div data-role="header" data-position="fixed">
                 <h1>Info</h1>
 				<a href="#mainMenu" data-rel="main-menu-panel" class="ui-btn ui-btn-left ui-btn-icon-notext ui-icon-bars ui-corner-all"></a>
@@ -26,7 +62,8 @@
 						<tr><th>Hostname</th><td id="hostname">...</td></tr>
 						<tr><th>Chip&nbsp;Rev</th><td id="esp_chip_id">...</td></tr>
 						<tr><th>Free&nbsp;Heap</th><td id="esp_free_heap">...</td></tr>
-						<tr><th>Free&nbsp;IRAM Heap</th><td id="esp_free_iram_heap">...</td></tr>
+						<tr class="optional-row"><th>Free&nbsp;IRAM&nbsp;Heap</th><td id="esp_free_iram_heap">...</td></tr>
+						<tr class="optional-row"><th>Free&nbsp;PSRAM</th><td id="esp_free_psram">...</td></tr>
 						<tr><th>Heap&nbsp;Low&nbsp;Water&nbsp;Mark</th><td id="esp_free_heap_min">...</td></tr>
 						<tr><th>Largest&nbsp;Free&nbsp;Heap&nbsp;Block</th><td id="esp_max_alloc_heap">...</td></tr>
 						<tr><th>Sketch&nbsp;Size</th><td id="esp_sketch_size">...</td></tr>
@@ -34,7 +71,7 @@
 						<tr><th>File&nbsp;System&nbsp;Size</th><td id="fs_size">...</td></tr>
 						<tr><th>Free&nbsp;File&nbsp;System&nbsp;Space</th><td id="fs_free">...</td></tr>
 						<tr><th>Uptime</th><td id="up_time">...</td></tr>
-						<tr><th>RTC&nbsp;State</th><td id="rtc_state">...</td></tr>
+						<tr class="optional-row"><th>RTC&nbsp;State</th><td id="rtc_state">...</td></tr>
 						<tr><th>Last&nbsp;Sync&nbsp;Time</th><td id="sync_time">...</td></tr>
 						<tr><th>Sync&nbsp;Failed&nbsp;Msg</th><td id="sync_failed_msg">...</td></tr>
 						<tr><th>Sync&nbsp;Failed&nbsp;Count</th><td id="sync_failed_cnt">...</td></tr>

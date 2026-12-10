@@ -19,7 +19,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NOTES = os.path.join(".github", "release-notes.md")
-FLASH_SIZES = {"4MB": 4 * 1024 * 1024, "8MB": 8 * 1024 * 1024}
+FLASH_SIZES = {"4MB": 4 * 1024 * 1024, "8MB": 8 * 1024 * 1024, "16MB": 16 * 1024 * 1024}
 
 problems = []
 
@@ -40,8 +40,17 @@ def project_version():
     return match.group(1)
 
 
-def clocks():
+def pio_envs():
     return re.findall(r"^\[env:([^\]]+)\]", read("platformio.ini"), re.M)
+
+
+def clocks():
+    seen = []
+    for name in manifest_names():
+        clock = re.sub(r"^esp-web-tools-manifest-|(-firmware-only)?\.json$", "", name)
+        if clock not in seen:
+            seen.append(clock)
+    return seen
 
 
 def manifest_names():
@@ -100,7 +109,7 @@ def check_manifests(version):
             if name not in names:
                 problem(f"{clock} has no web/{name}")
 
-    known = set(clocks())
+    known = set(pio_envs())
     for name in names:
         clock = re.sub(r"^esp-web-tools-manifest-|(-firmware-only)?\.json$", "", name)
         if clock not in known:
@@ -126,7 +135,8 @@ def check_files(folder, version):
 
         for build in manifest["builds"]:
             parts = sorted(build["parts"], key=lambda part: part["offset"])
-            flash = FLASH_SIZES["8MB" if any("8MB" in part["path"] for part in parts) else "4MB"]
+            flash_key = next((size for size in ("16MB", "8MB") if any(size in part["path"] for part in parts)), "4MB")
+            flash = FLASH_SIZES[flash_key]
             end = 0
             for part in parts:
                 path = os.path.join(folder, part["path"])

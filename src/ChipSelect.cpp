@@ -1,6 +1,6 @@
 #include "ChipSelect.h"
 
-#if !defined(HARDWARE_IPSTube_CLOCK) && !defined(HARDWARE_IPSTube_DIM_CLOCK)
+#if !defined(TFT_DIRECT_SELECT)
 void ChipSelect::begin() {
   pinMode(CSSR_LATCH_PIN, OUTPUT);
   pinMode(CSSR_DATA_PIN, OUTPUT);
@@ -20,7 +20,7 @@ void ChipSelect::update() {
   digitalWrite(CSSR_LATCH_PIN, HIGH);
 }
 #else
-const int ChipSelect::lcdEnablePins[NUM_DIGITS] = {GPIO_NUM_15, GPIO_NUM_2, GPIO_NUM_27, GPIO_NUM_14, GPIO_NUM_12, GPIO_NUM_13};
+const int ChipSelect::lcdEnablePins[NUM_DIGITS] = {TFT_ENABLE_H10, TFT_ENABLE_H1, TFT_ENABLE_M10, TFT_ENABLE_M1, TFT_ENABLE_S10, TFT_ENABLE_S1};
 
 void ChipSelect::begin() {
   // Initialize all six different pins for the CS of each LCD as OUTPUT and set it to HIGH (disabled)

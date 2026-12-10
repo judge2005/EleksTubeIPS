@@ -4,6 +4,7 @@
 #include <ArduinoJson.h>
 #include <SPI.h>
 #include <LittleFS.h>
+#include <mdns.h>
 #include <ESPmDNS.h>
 #include <AsyncWiFiManager.h>
 #include <EspSNTPTimeSync.h>
@@ -16,14 +17,16 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#ifndef DS1302
-#include <EspRTCTimeSync.h>
-#else
+#if defined(DS1302)
 #include <EspDS1302TimeSync.h>
+#elif defined(RX8025T)
+#include <EspRX8025TTimeSync.h>
+#elif !defined(NO_RTC)
+#include <EspRTCTimeSync.h>
 #endif
 #include <ConfigItem.h>
 #include <EEPROMConfig.h>
-#include <ImprovWiFi.h>
+#include <ImprovWiFiDevice.h>
 #include <eSPI_Menu.h>
 
 #include "TFTs.h"
@@ -69,13 +72,23 @@ IRAMPtrArray<const char*> manifest {
 	"IPSTube Clock Replacement Firmware",
 #elif defined(HARDWARE_IPSTube_DIM_CLOCK)
 	"IPSTube Clock With Hardware Dimming, Replacement Firmware",
+#elif defined(HARDWARE_MARVELTUBES_CLOCK)
+	"Marveltubes Clock Replacement Firmware",
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+	"IPSTube Gen3 Clock Replacement Firmware",
 #else
 	"Unknown clock hardware",
 #endif
 	// Firmware version, from version.py
 	FIRMWARE_VERSION,
 	// Hardware chip/variant
+#if defined(HARDWARE_MARVELTUBES_CLOCK)
+	"ESP32-S2",
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+	"ESP32-S3",
+#else
 	"ESP32",
+#endif
 	// Device name
 	"IPS Clock"
 };
@@ -123,10 +136,8 @@ AsyncWebSocket *ws = new AsyncWebSocket("/ws"); // access at ws://[esp ip]/ws
 DNSServer *dns = new DNSServer();
 AsyncWiFiManager *wifiManager = new AsyncWiFiManager(server, dns);
 TimeSync *timeSync;
-#ifndef DS1302
-RTCTimeSync *rtcTimeSync;
-#else
-DS1302TimeSync *rtcTimeSync;
+#ifndef NO_RTC
+DeviceTimeSync *rtcTimeSync;
 #endif
 MQTTBroker *mqttBroker;
 
@@ -162,6 +173,10 @@ StringConfigItem hostName("hostname", 63, "novellifese");
 StringConfigItem hostName("hostname", 63, "sihai");
 #elif defined(HARDWARE_IPSTube_CLOCK) || defined (HARDWARE_IPSTube_DIM_CLOCK)
 StringConfigItem hostName("hostname", 63, "ipstube");
+#elif defined(HARDWARE_MARVELTUBES_CLOCK)
+StringConfigItem hostName("hostname", 63, "marveltubes");
+#elif defined(HARDWARE_IPSTube_GEN3_CLOCK)
+StringConfigItem hostName("hostname", 63, "ipstubegen3");
 #else
 StringConfigItem hostName("hostname", 63, "ipsclock");
 #endif
@@ -376,6 +391,9 @@ IRAMPtrArray<BaseConfigItem*> passwordSet {
 
 CompositeConfigItem passwordConfig("passwords", 0, passwordSet);
 
+// Settings added after 2.1.16. Number of LEDs.
+IntConfigItem ledCount("led_count", NUM_LEDS);
+
 // All configurations
 IRAMPtrArray<BaseConfigItem*> configSetRoot {
 	&globalConfig,
@@ -390,6 +408,7 @@ IRAMPtrArray<BaseConfigItem*> configSetRoot {
 	&webLoginConfig,
 	&accessPointConfig,
 	&passwordConfig,
+	&Backlights::getLEDCount(),
 	0
 };
 
@@ -401,10 +420,7 @@ EEPROMConfig config(rootConfig);
 void asyncTimeSetCallback(String time) {
 	DEBUG(time);
 	tfts->setStatus("NTP time received...");
-#ifndef DS1302
-	rtcTimeSync->enabled(false);
-	rtcTimeSync->setDevice();
-#else
+#ifndef NO_RTC
 	rtcTimeSync->enabled(false);
 	rtcTimeSync->setDevice();
 #endif
@@ -412,9 +428,7 @@ void asyncTimeSetCallback(String time) {
 
 void asyncTimeErrorCallback(String msg) {
 	DEBUG(msg);
-#ifndef DS1302
-	rtcTimeSync->enabled(true);
-#else
+#ifndef NO_RTC
 	rtcTimeSync->enabled(true);
 #endif
 }
@@ -749,7 +763,11 @@ void updateDisplays() {
 			case IPSClock::SLIDE_SHOW:
 				// drop through
 			default:
+#ifndef NO_RTC
 				if (timeSync->initialized() || rtcTimeSync->initialized()) {
+#else
+				if (timeSync->initialized()) {
+#endif
 					ipsClock->loop();
 					if (ipsClock->getFourDigitDisplay() == IPSClock::FOUR_WITH_WEATHER && IPSClock::getTimeOrDate().value == IPSClock::TIME) {
 						weather->drawSingleDay(ipsClock->getBrightness(), 0, 0);
@@ -769,13 +787,18 @@ static const char *const rtcBatteryText = "Check RTC battery";
 static const TFTs::DisplayStatus rtcBatteryStatus = { "Check", "RTC\nbattery", false };
 
 bool waitingForTimeWithFlatRTCBattery() {
+#ifndef NO_RTC
 	return rtcTimeSync->lostPower() && !timeSync->initialized() && !rtcTimeSync->initialized();
+#else
+	return false;
+#endif
 }
 
 // While the clock waits for the time, and once more when it comes, as on most networks that's only a few
 // seconds later. Not over any other status, such as the address the clock connected with. The access point
 // has its own statuses, and adds this one to them while the clock waits, see showAccessPoint().
 void showRTCBattery() {
+#ifndef NO_RTC
 	static bool shownWithTime = false;
 
 	if (shownWithTime || !rtcTimeSync->lostPower() || wifiManager->isAP() || tfts->hasStatus()) {
@@ -784,6 +807,7 @@ void showRTCBattery() {
 
 	shownWithTime = timeSync->initialized() || rtcTimeSync->initialized();
 	tfts->setStatus(rtcBatteryText);
+#endif
 }
 
 // While the access point is on, its name, password and address are in the status line, each on a display of
@@ -1023,7 +1047,7 @@ void createSSID() {
 	uint8_t macid[6];
 	esp_efuse_mac_get_default(macid);
 	char name[16];
-	snprintf(name, sizeof(name), "EleksTube%02X%02X", macid[4], macid[5]);
+	snprintf(name, sizeof(name), "%.11s%02X%02X", hostName.value.c_str(), macid[4], macid[5]);
 	ssid = name;
 }
 
@@ -1069,13 +1093,16 @@ IRAMPtrArray<WSHandler*> wsHandlers {
 void infoCallback() {
 	wsInfoHandler.setSsid(ssid);
 	wsInfoHandler.setMqttId(mqttId);
-	// wsInfoHandler.setBlankingMonitor(&blankingMonitor);
 	wsInfoHandler.setDescription(manifest[0]);
 	wsInfoHandler.setRevision(manifest[1]);
 	wsInfoHandler.setUptime(uptime.uptime());
 
-	wsInfoHandler.setRTCState(rtcTimeSync->lostPower() ? "Check battery" : "&nbsp;");
+#ifndef NO_RTC
+	const char* rtcState = rtcTimeSync->lostPower() ? "Check battery" : rtcTimeSync->getStats().lastFailedMessage.c_str();
+	DEBUG(rtcState);
 
+	wsInfoHandler.setRTCState(rtcState);
+#endif
 	wsInfoHandler.setFSSize(String(fsTotalBytes()));
 	wsInfoHandler.setFSFree(String(fsFreeBytes()));
 	TimeSync::SyncStats &syncStats = timeSync->getStats();
@@ -1219,6 +1246,24 @@ void setAPPassword(const String &value) {
 	broadcastToWebUI(apPassword);	// Also puts back anything refused
 }
 
+bool updateMdnsHostnameIfRunning(const char* newHostname, const char* instanceName = nullptr) {
+    if (!newHostname || strlen(newHostname) == 0) {
+        return false;
+    }
+
+    // Updates the hostname in place if mDNS is running.
+    // Returns ESP_ERR_INVALID_STATE (and does NOT start mDNS) if it isn't running.
+    if (mdns_hostname_set(newHostname) != ESP_OK) {
+        return false;
+    }
+
+    if (instanceName != nullptr) {
+        mdns_instance_name_set(instanceName);
+    }
+
+    return true;
+}
+
 // A name that works everywhere the hostname is used: DHCP, mDNS and the web UI's JSON. Letters, digits
 // and hyphens, without a hyphen at either end.
 bool validHostname(const String &name) {
@@ -1283,7 +1328,7 @@ void updateValue(int screen, String pair) {
 		item->notify();
 		if (_key == "hostname") {
 			config.commit();
-			ESP.restart();
+			updateMdnsHostnameIfRunning(hostName.value.c_str(), hostName.value.c_str());
 		}
 	} else if (_key == "get_weather") {
 		uint32_t value = WEATHER_UPDATE;
@@ -1376,12 +1421,9 @@ void timeHandler(AsyncWebServerRequest *request) {
 	DEBUG(String("Setting time from wifi manager") + wifiTime);
 
 	timeSync->setTime(wifiTime);
-#ifndef DS1302
-	rtcTimeSync->setTime(wifiTime);
-#else
+#ifndef NO_RTC
 	rtcTimeSync->setTime(wifiTime);
 #endif
-
 	request->send(LittleFS, "/time.html");
 }
 
@@ -1729,7 +1771,28 @@ static void addEtag(AsyncWebServerResponse *response, const String &etag) {
 	}
 }
 
+// Sets or reads the number of LEDs, e.g. curl -d value=12 http://<clock>/led_count
+// Replies with the current count, so a GET just reads it.
+void ledCountHandler(AsyncWebServerRequest *request) {
+	if (request->hasArg("value")) {
+		int count = request->arg("value").toInt();
+		if (count < 6 || count > 255) {
+			request->send(400, "text/plain", "The value must be between 6 and 255\n");
+			return;
+		}
+		ByteConfigItem &ledCount = Backlights::getLEDCount();
+		if (ledCount.value != count) {
+			ledCount = (byte)count;
+			ledCount.put();
+		}
+	}
+
+	request->send(200, "text/plain", String(Backlights::getLEDCount().value) + "\n");
+}
+
 void configureWebServer() {
+	server->on("/led_count", HTTP_GET, ledCountHandler);
+
 	// Before serveStatic(), which would find the copies in the filesystem
 	for (const SettingsPage &page : settingsPages) {
 		server->on(page.url, HTTP_GET, [&page](AsyncWebServerRequest *request) {
@@ -1968,6 +2031,11 @@ void ledTaskFn(void *pArg) {
 	backlights->begin();
 
 	while (true) {
+		uint8_t count = Backlights::getLEDCount().value;
+		if (backlights->getLEDCount() != count) {
+			backlights->begin();
+		}
+
 		if (ipsClock != NULL) {
 			if (ipsClock->clockOn()) {
 				backlights->setOn(true);
@@ -1992,16 +2060,46 @@ void setWiFiCredentials(const char *ssid, const char *password)
 	wifiManager->connect();
 }
 
+class EleksTubeImprovWiFiDevice : public ImprovWiFiDevice {
+public:
+	EleksTubeImprovWiFiDevice(const char *deviceName, const char *deviceType, const char *deviceId, const char *deviceSecret)
+		: ImprovWiFiDevice(deviceName, deviceType, deviceId, deviceSecret) {}
+protected:
+    void connectWiFi(const char *ssid, const char *password) override {
+        setWiFiCredentials(ssid, password);
+    }
+
+    bool getHostName(String &hostName) override {
+        hostName = ::hostName.value;
+        return true;
+    }
+
+    /**
+     * Override the setHostName method to save the device's hostname to preferences.
+     * This method is called when the device receives a SET_HOSTNAME command from the Improv protocol.
+     */
+    improv::Error setHostName(const char *hostName) override {
+		::hostName = hostName;
+		::hostName.put();
+		config.commit();
+		updateMdnsHostnameIfRunning(hostName, hostName);
+        if (WiFi.isConnected()) {
+            WiFi.disconnect();
+		}
+		wifiManager->setHostname(hostName);
+		wifiManager->connect();
+
+        return improv::Error::ERROR_NONE;
+    }
+};
+
 void improvTaskFn(void *pArg) {
-	ImprovWiFi improvWiFi(
+	EleksTubeImprovWiFiDevice improvWiFi(
         manifest[0],
         manifest[1],
         manifest[2],
         manifest[3]
 	);
-
-	improvWiFi.setInfoCallback([](const char *msg) {tfts->setStatus(msg);});
-	improvWiFi.setWiFiCallback(setWiFiCredentials);
 
 	DEBUG("Running improv");
 
@@ -2032,112 +2130,34 @@ void commitEEPROMTaskFn(void *pArg) {
 // recognises by a checksum of their names. Settings added since then are stored after the others,
 // so if EEPROM holds an earlier set, keep it and just add the new settings.
 void upgradeEEPROM() {
-	unsigned int checksum = 0;
-	EEPROM.get(0, checksum);
+	unsigned int storedChecksum = 0;
+	EEPROM.get(0, storedChecksum);
 
-	// 2.0.2 and earlier
-	IRAMPtrArray<BaseConfigItem*> set202 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		0
-	};
-	CompositeConfigItem config202("root", 0, set202);
+	// Already up to date (or blank EEPROM, which config.init() handles)
+	if (storedChecksum == rootConfig.getChecksum(0)) {
+		return;
+	}
 
-	// 2.0.3
-	IRAMPtrArray<BaseConfigItem*> set203 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		0
-	};
-	CompositeConfigItem config203("root", 0, set203);
+	// Start with "root"'s own base checksum (index = 0)
+	unsigned int runningChecksum = rootConfig.BaseConfigItem::getChecksum(0);
+	bool matched = false;
 
-	// 2.0.5
-	IRAMPtrArray<BaseConfigItem*> set205 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		0
-	};
-	CompositeConfigItem config205("root", 0, set205);
+	for (int i = 0; rootConfig.value[i] != 0; i++) {
+		if (matched) {
+			// Already matched the older version in EEPROM; write defaults for all newer items
+			rootConfig.value[i]->put();
+			continue;
+		}
 
-	// 2.0.7
-	IRAMPtrArray<BaseConfigItem*> set207 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		&webLoginConfig,
-		0
-	};
-	CompositeConfigItem config207("root", 0, set207);
+		// Accumulate this item's checksum just like CompositeConfigItem::getChecksum(0) does
+		runningChecksum += rootConfig.value[i]->getChecksum(i) ^ 0;
 
-	// 2.1.13
-	IRAMPtrArray<BaseConfigItem*> set2113 {
-		&globalConfig,
-		&clockConfig,
-		&ledConfig,
-		&facesConfig,
-		&weatherConfig,
-		&matrixConfig,
-		&mqttConfig,
-		&networkConfig,
-		&cycleConfig,
-		&webLoginConfig,
-		&accessPointConfig,
-		0
-	};
-	CompositeConfigItem config2113("root", 0, set2113);
+		if (runningChecksum == storedChecksum) {
+			matched = true;
+		}
+	}
 
-	if (checksum == config202.getChecksum(0)) {
-		networkConfig.put();
-		cycleConfig.put();
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config203.getChecksum(0)) {
-		cycleConfig.put();
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config205.getChecksum(0)) {
-		webLoginConfig.put();
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config207.getChecksum(0)) {
-		accessPointConfig.put();
-		passwordConfig.put();
-		EEPROM.put(0, rootConfig.getChecksum(0));
-		config.commit();
-	} else if (checksum == config2113.getChecksum(0)) {
-		passwordConfig.put();
+	if (matched) {
 		EEPROM.put(0, rootConfig.getChecksum(0));
 		config.commit();
 	}
@@ -2187,11 +2207,17 @@ void initFromEEPROM() {
 //	rootConfig.debug(debugPrint);
 	rootConfig.get();	// Read all of the config values from EEPROM
 
+#ifdef FIXED_AP_PASSWORD
+	apPassword = "secretsauce";
+	apPassword.put();
+	config.commit();
+#else
 	if (apPassword.value.length() < 8) {	// The first start, or the first since upgrading
 		apPassword = randomAPPassword();
 		apPassword.put();
 		config.commit();
 	}
+#endif
 
 	// The browser's check is for the message. SetupServer() checks again.
 	hostnameParam = new AsyncWiFiManagerParameter("Hostname", "Hostname", hostName.value.c_str(), 63,
@@ -2345,6 +2371,11 @@ void setup() {
 	/*
 	* setup() runs on core 1
 	*/
+	if (psramFound()) {
+		// So we don't run out of heap on s2 boards
+		heap_caps_malloc_extmem_enable(512);
+	}
+
 	Serial.begin(115200);
 	Serial.setDebugOutput(false);
 	TLSArena::init();	// Before the weather task can use TLS
@@ -2398,12 +2429,15 @@ void setup() {
 	useTimeServer(NULL);	// Before the network is up, like init() itself
 	timeServer.setCallback(onTimeServerChanged);
 
-#ifndef DS1302
-	rtcTimeSync = new EspRTCTimeSync(RTC_SDA_PIN, RTC_SCL_PIN);
-	rtcTimeSync->init();
-	rtcTimeSync->enabled(true);
-#else
+#if defined(DS1302)
 	rtcTimeSync = new EspDS1302TimeSync(DS1302_IO, DS1302_SCLK, DS1302_CE);
+#elif defined(RX8025T)
+	rtcTimeSync = new EspRX8025TTimeSync(RX8025T_SDA_PIN, RX8025T_SCL_PIN);
+#elif !defined(NO_RTC)
+	rtcTimeSync = new EspRTCTimeSync(RTC_SDA_PIN, RTC_SCL_PIN);
+#endif
+
+#ifndef NO_RTC
 	rtcTimeSync->init();
 	rtcTimeSync->enabled(true);
 #endif

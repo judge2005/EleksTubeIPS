@@ -23,7 +23,7 @@
 
 class Backlights {
 public:
-  Backlights() : pixels(NUM_LEDS, BACKLIGHTS_PIN)
+  Backlights()
     {}
 
   enum patterns { dark, test, constant, rainbow, pulse, breath, aurora, num_patterns };
@@ -35,16 +35,16 @@ public:
   static ByteConfigItem& getLEDSaturation() { static ByteConfigItem led_saturation("led_saturation", 255); return led_saturation; }
   static ByteConfigItem& getBreathPerMin() { static ByteConfigItem breath_per_min("breath_per_min", 10); return breath_per_min; }
   static ByteConfigItem& getHuePerLed() { static ByteConfigItem hue_per_led("hue_per_led", 10); return hue_per_led; }
+	static ByteConfigItem& getLEDCount() { static ByteConfigItem led_count("led_count", NUM_LEDS); return led_count; }
 
   static boolean backlightState;
   static byte backlightHue;
   static byte backlightSaturation;
   static byte backlightBrightness;
-#if (NUM_LEDS > 6)
   static byte underlightHue;
   static byte underlightSaturation;
   static byte underlightBrightness;
-#endif
+
   void begin();
   void loop();
 
@@ -58,7 +58,7 @@ private:
   bool off;
   byte brightness = 255;
   
-  NeoPixelBus <NeoGrbFeature, Neo800KbpsMethod> pixels;
+  NeoPixelBus <NeoGrbFeature, Neo800KbpsMethod> *pixels = nullptr;
   NeoGamma<NeoGammaTableMethod> colorGamma;
 
   // Pattern methods

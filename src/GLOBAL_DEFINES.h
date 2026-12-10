@@ -52,7 +52,20 @@
   #define DS1302_IO    (19)
   #define DS1302_CE    (21)
 #endif
-  
+
+#ifdef HARDWARE_IPSTube_GEN3_CLOCK
+  // WS2812 (or compatible) LEDs on the back of the display modules.
+  #define BACKLIGHTS_PIN (42)
+
+  // Buttons, active low, externally pulled up (with actual resistors!)
+  #define BUTTON_POWER_PIN (0)
+
+  // 3-wire to DS1302 RTC
+  #define DS1302_SCLK  (40)
+  #define DS1302_IO    (41)
+  #define DS1302_CE    (39)
+#endif
+
 #ifdef HARDWARE_SI_HAI_CLOCK  // fake chinese clock pinout XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
   // WS2812 (or compatible) LEDs on the back of the display modules.
   #define BACKLIGHTS_PIN (32)
@@ -129,6 +142,20 @@
   #define CSSR_DATA_PIN (14)
   #define CSSR_CLOCK_PIN (9) // SD2
   #define CSSR_LATCH_PIN (10) // SD3
+#endif
+
+#ifdef HARDWARE_MARVELTUBES_CLOCK  // fake chinese clock pinout XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+  // WS2812 (or compatible) LEDs on the back of the display modules.
+  #define BACKLIGHTS_PIN (38)
+
+  // Buttons, active low, externally pulled up (with actual resistors!)
+  #define BUTTON_LEFT_PIN (13)
+  #define BUTTON_MODE_PIN (12)
+  #define BUTTON_RIGHT_PIN (11)
+  #define BUTTON_POWER_PIN (10)
+
+  #define RX8025T_SCL_PIN (20)
+  #define RX8025T_SDA_PIN (21)
 #endif
 
 #endif /* GLOBAL_DEFINES_H_ */

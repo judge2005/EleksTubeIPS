@@ -1,0 +1,14 @@
+{
+    "name": "Marveltubes Replacement Firmware",
+    "version": "$version$",
+    "new_install_prompt_erase": true,
+    "builds": [
+      {
+        "chipFamily": "ESP32-S2",
+        "improv": true,
+        "parts": [
+          { "path": "firmware-marveltubes-$version$.bin", "offset": 65536 }
+        ]
+      }
+    ]
+  }

@@ -19,7 +19,11 @@ public:
   void pushImageWithAlpha(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint8_t *alpha, uint8_t opaque);
   void init();
 
+  #ifdef PSRAM_SPRITE
+  static uint8_t *output_buffer;
+  #else
   static uint8_t output_buffer[(TFT_HEIGHT * TFT_WIDTH + 1) * sizeof(uint16_t)];
+  #endif
 };
 
 struct MaskData {
