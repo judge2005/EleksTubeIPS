@@ -1,9 +1,9 @@
-
 <div data-role="page" id="Weather">
 	<link rel="stylesheet" href="/theme.css">
 	<script src="/theme.js"></script>
 	<link rel="stylesheet" href="/secrets.css">
 	<script src="/secrets.js"></script>
+	<script src="/element-change-throttle.js"></script>
 	<div data-role="header" data-position="fixed">
 		<h1>Weather</h1>
 		<a href="#mainMenu" data-rel="main-menu-panel" class="ui-btn ui-btn-left ui-btn-icon-notext ui-icon-bars ui-corner-all"></a>
@@ -60,13 +60,13 @@
 			<fieldset id="weather_colors" data-collapsed="false" data-role="collapsible" data-iconpos="right" data-collapsed-icon="carat-d" data-expanded-icon="carat-u">
 				<legend>Foreground Color</legend>
 				<label for="weather_hue">Hue</label>
-				<input data-wrapper-class="hue" onchange="elementChange(this)" type="range" name="weather_hue" id="weather_hue" min="0" max="255" value="85">
+				<input data-wrapper-class="hue" onchange="throttleElementChange(this, 100)" type="range" name="weather_hue" id="weather_hue" min="0" max="255" value="85">
 				<div class="clearFloats"></div>
 				<label for="weather_saturation">Saturation</label>
-				<input data-wrapper-class="saturation" onchange="elementChange(this)" type="range" name="weather_saturation" id="weather_saturation" min="0" max="255" value="255">
+				<input data-wrapper-class="saturation" onchange="throttleElementChange(this, 100)" type="range" name="weather_saturation" id="weather_saturation" min="0" max="255" value="255">
 				<div class="clearFloats"></div>
 				<label for="weather_value">Brightness</label>
-				<input data-wrapper-class="value" onchange="elementChange(this)" type="range" name="weather_value" id="weather_value" min="0" max="255" value="255">
+				<input data-wrapper-class="value" onchange="throttleElementChange(this, 100)" type="range" name="weather_value" id="weather_value" min="0" max="255" value="255">
 				<div class="dispInline">
 					<input data-wrapper-class="spectrum" class="color_picker" maxlength="1" type='text' id="weather_color_picker" />
 				</div>

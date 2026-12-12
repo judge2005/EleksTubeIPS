@@ -1,8 +1,9 @@
-        <div data-role="page" id="LEDs">
+<div data-role="page" id="LEDs">
             <link rel="stylesheet" href="/theme.css">
             <script src="/theme.js"></script>
             <link rel="stylesheet" href="/secrets.css">
             <script src="/secrets.js"></script>
+            <script src="/element-change-throttle.js"></script>
             <div data-role="header" data-position="fixed">
                 <h1>LEDs</h1>
 				<a href="#mainMenu" data-rel="main-menu-panel" class="ui-btn ui-btn-left ui-btn-icon-notext ui-icon-bars ui-corner-all"></a>
@@ -28,28 +29,28 @@
 					<div id="bpm_container" style="display: none;">
 						<div class="clearFloats"></div>
 						<label for="breath_per_min">Speed</label>
-						<input onchange="elementChange(this)" type="range" data-highlight="true" name="breath_per_min" id="breath_per_min" min="1" max="20" value="20">
+						<input onchange="throttleElementChange(this, 100)" type="range" data-highlight="true" name="breath_per_min" id="breath_per_min" min="1" max="20" value="20">
 					</div>
 					<fieldset id="led_colors" data-collapsed="false" data-role="collapsible" data-iconpos="right" data-collapsed-icon="carat-d" data-expanded-icon="carat-u">
 						<legend>Colors</legend>
 						<div id="hueperled_container" style="display: none;">
 							<div class="clearFloats"></div>
 							<label for="hue_per_led">Colors Per Led</label>
-							<input onchange="elementChange(this)" type="range" data-highlight="true" name="hue_per_led" id="hue_per_led" min="1" max="10" value="4">
+							<input onchange="throttleElementChange(this, 100)" type="range" data-highlight="true" name="hue_per_led" id="hue_per_led" min="1" max="10" value="4">
 						</div>
 						<div id="hue_container" style="display: none;">
 							<div class="clearFloats"></div>
 							<label for="led_hue">Hue</label>
-							<input data-wrapper-class="hue" onchange="elementChange(this);" type="range" name="led_hue" id="led_hue" min="0" max="255" value="89">
+							<input data-wrapper-class="hue" onchange="throttleElementChange(this, 100)" type="range" name="led_hue" id="led_hue" min="0" max="255" value="89">
 						</div>
 						<div id="saturation_container" style="display: none;">
 							<div class="clearFloats"></div>
 							<label for="led_saturation">Saturation</label>
-							<input data-wrapper-class="saturation" onchange="elementChange(this)" type="range" name="led_saturation" id="led_saturation" min="0" max="255" value="255">
+							<input data-wrapper-class="saturation" onchange="throttleElementChange(this, 100)" type="range" name="led_saturation" id="led_saturation" min="0" max="255" value="255">
 						</div>
 						<div class="clearFloats"></div>
 						<label for="led_value">Brightness</label>
-						<input data-wrapper-class="value" onchange="elementChange(this)" type="range" name="led_value" id="led_value" min="0" max="255" value="255">
+						<input data-wrapper-class="value" onchange="throttleElementChange(this, 100)" type="range" name="led_value" id="led_value" min="0" max="255" value="255">
 						<div class="dispInline">
 							<input data-wrapper-class="spectrum" class="color_picker" maxlength="1" type='text' id="led_color_picker" />
 						</div>
