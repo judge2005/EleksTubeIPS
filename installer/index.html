@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" id="theme-color-meta" content="">
+  <script>
+    function syncThemeColor() {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      if (bg) {
+        document.getElementById('theme-color-meta').setAttribute('content', bg);
+      }
+    }
+    window.addEventListener('DOMContentLoaded', syncThemeColor);
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeColor);
+  </script>
 <title>EleksTubeIPS Installer</title>
 <meta name="description" content="Install the EleksTubeIPS replacement firmware on your clock over USB, from the browser.">
 <script type="module" src="https://cdn.jsdelivr.net/gh/judge2005/esp-web-tools@v10.5.3-dist/dist/web/install-button.js"></script>
