@@ -443,6 +443,9 @@ void onTimezoneChanged(ConfigItem<String> &tzItem) {
 	timeSync->sync();
 }
 
+void createSSID();
+bool updateMdnsHostnameIfRunning(const char* newHostname, const char* instanceName);
+
 template<class T>
 void onHostnameChanged(ConfigItem<T> &item) {
 	config.commit();
@@ -454,12 +457,12 @@ void onHostnameChanged(ConfigItem<T> &item) {
 		WiFi.disconnect();
 	}
 	createSSID();
-	wifiManager.setAPCredentials(ssid.c_str(), apPassword.value.c_str());
-	if (wifiManager.isAP()) {
+	wifiManager->setAPCredentials(ssid.c_str(), apPassword.value.c_str());
+	if (wifiManager->isAP()) {
 		WiFi.softAP(ssid.c_str(), apPassword.value.c_str());
 	}
-	wifiManager.setHostname(hostName.value.c_str());
-	wifiManager.connect();
+	wifiManager->setHostname(hostName.value.c_str());
+	wifiManager->connect();
 }
 
 // EspSNTPTimeSync::setTz() copies a new time zone over the TZ environment variable, which is only as
