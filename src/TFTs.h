@@ -15,6 +15,9 @@
 class StaticSprite : public TFT_eSprite {
 public:
   StaticSprite(TFT_eSPI *tft) : TFT_eSprite(tft) {}
+  void pushSprite(int32_t x, int32_t y);
+  void pushSprite(int32_t x, int32_t y, uint16_t transparent);
+  bool pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh);
   void pushImageWithTransparency(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint16_t transparentColor = 0);
   void pushImageWithAlpha(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint8_t *alpha, uint8_t opaque);
   void init();
@@ -70,8 +73,13 @@ public:
 
   void showAllDigits() { for (uint8_t digit=0; digit < NUM_DIGITS; digit++) showDigit(digit); }
   void showDigit(uint8_t digit);
-  TFT_eSprite& drawImage(uint8_t digit);
+  StaticSprite& drawImage(uint8_t digit);
   StaticSprite& getSprite();
+  inline void waitDMA() {
+#ifdef USE_DMA
+    dmaWait();
+#endif
+  }
 
   void animateRain();
 
@@ -108,7 +116,7 @@ public:
 private:
   static SemaphoreHandle_t tftMutex;
 
-  TFT_eSprite& getStatusSprite(int16_t height);
+  StaticSprite& getStatusSprite(int16_t height);
   void showStatus(unsigned long duration);
 #ifdef SMOOTH_FONT
   DigitalRainAnim& getMatrixAnimator();
@@ -117,7 +125,7 @@ private:
 #endif
   void drawStatus(uint8_t digit);
   void drawStatusEverywhere();
-  void pushRain(TFT_eSprite &sprite);
+  void pushRain(StaticSprite &sprite, uint8_t tube);
 
   byte showDigits = 0;
   image_justification_t imageJustification = MIDDLE_CENTER;
