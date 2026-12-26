@@ -58,7 +58,11 @@ private:
   bool off;
   byte brightness = 255;
   
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  NeoPixelBus <NeoGrbFeature, NeoEsp32LcdX8800KbpsMethod> *pixels = nullptr;
+#else
   NeoPixelBus <NeoGrbFeature, Neo800KbpsMethod> *pixels = nullptr;
+#endif
   NeoGamma<NeoGammaTableMethod> colorGamma;
 
   // Pattern methods
