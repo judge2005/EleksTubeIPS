@@ -1,5 +1,5 @@
 // The theme picked with the header's button, kept in the browser. Without one, theme.css follows the
-// browser's light or dark setting. The build inlines this into app.html and every settings page, so a
+// browser's light or dark setting. The build inlines this into every settings page, so a
 // clock whose app.html is older than its firmware gets it too, and the new icon. It's a class on <html> rather than
 // data-theme, which jQuery Mobile would take for one of its own themes.
 
@@ -65,6 +65,43 @@ function updateThemeButtonIcons(root) {
 	}
 }
 
+function updateBrowserThemeColor(root) {
+	if (typeof document === 'undefined') {
+		return;
+	}
+	root = root || document.documentElement;
+	if (!root) {
+		return;
+	}
+
+	var bg = '';
+	if (typeof getComputedStyle === 'function') {
+		bg = getComputedStyle(root).getPropertyValue('--bg').trim();
+	}
+
+	// Fallback if theme.css inside <div data-role="page"> hasn't finished loading yet
+	if (!bg) {
+		var current = getCurrentTheme(root);
+		var isDark = current === 'dark' || (
+			current === 'auto' &&
+			typeof window !== 'undefined' &&
+			typeof window.matchMedia === 'function' &&
+			window.matchMedia('(prefers-color-scheme: dark)').matches
+		);
+		bg = isDark ? '#0b0820' : '#daeaf7';
+	}
+
+	var meta = document.querySelector('meta[name="theme-color"]');
+	if (!meta) {
+		meta = document.createElement('meta');
+		meta.setAttribute('name', 'theme-color');
+		if (document.head) {
+			document.head.appendChild(meta);
+		}
+	}
+	meta.setAttribute('content', bg);
+}
+
 function applyTheme(theme, root, storage) {
 	root = root || (typeof document !== 'undefined' ? document.documentElement : null);
 	storage = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
@@ -86,6 +123,7 @@ function applyTheme(theme, root, storage) {
 
 	if (typeof document !== 'undefined') {
 		updateThemeButtonIcons(root);
+		updateBrowserThemeColor(root);
 	}
 
 	return theme;
@@ -108,11 +146,45 @@ function applyTheme(theme, root, storage) {
 	}
 	applyTheme(theme, root);
 
+	// Re-sync once the <link rel="stylesheet" href="...theme.css"> inside this page finishes loading
+	var links = document.querySelectorAll('link[rel="stylesheet"][href*="theme.css"]');
+	for (var i = 0; i < links.length; i++) {
+		if (!links[i].__themeCssBound) {
+			links[i].__themeCssBound = true;
+			links[i].addEventListener('load', function () {
+				updateBrowserThemeColor(root);
+			});
+		}
+	}
+
 	// An older app.html has a picture of a mermaid for its icon, in the page itself
 	var icon = document.querySelector('link[rel~="icon"][href^="data:"]');
 	if (icon) {
 		icon.type = 'image/svg+xml';
 		icon.href = '/favicon.svg';
+	}
+
+	// Register global listeners once across jQuery Mobile AJAX page loads
+	if (typeof window !== 'undefined' && !window.__themeListenersAttached) {
+		window.__themeListenersAttached = true;
+
+		if (typeof window.jQuery === 'function') {
+			window.jQuery(document).on('pagecontainershow', function () {
+				updateThemeButtonIcons(root);
+				updateBrowserThemeColor(root);
+			});
+		}
+
+		if (typeof window.matchMedia === 'function') {
+			var mq = window.matchMedia('(prefers-color-scheme: dark)');
+			if (mq && typeof mq.addEventListener === 'function') {
+				mq.addEventListener('change', function () {
+					if (getCurrentTheme(root) === 'auto') {
+						updateBrowserThemeColor(root);
+					}
+				});
+			}
+		}
 	}
 })();
 
@@ -128,6 +200,7 @@ if (typeof module !== 'undefined') {
 		getNextTheme: getNextTheme,
 		getThemeDisplayName: getThemeDisplayName,
 		getThemeIcon: getThemeIcon,
-		applyTheme: applyTheme
+		applyTheme: applyTheme,
+		updateBrowserThemeColor: updateBrowserThemeColor
 	};
 }

@@ -20,9 +20,15 @@ void Backlights::begin() {
 	if (pixels != nullptr) {
 		delete pixels;
 	}
-	pixels = new NeoPixelBus<NeoGrbFeature, Neo800KbpsMethod>(getLEDCount().value, BACKLIGHTS_PIN);
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  pixels = new NeoPixelBus<NeoGrbFeature, NeoEsp32LcdX8800KbpsMethod>(getLEDCount().value, BACKLIGHTS_PIN);
+  pixels->Begin();
+  pixels->Show();
+#else
+  pixels = new NeoPixelBus<NeoGrbFeature, Neo800KbpsMethod>(getLEDCount().value, BACKLIGHTS_PIN);
 	pixels->Begin();
 	pixels->Show();
+#endif
 }
 
 void Backlights::loop() {

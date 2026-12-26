@@ -55,7 +55,9 @@
 
 #ifdef HARDWARE_IPSTube_GEN3_CLOCK
   // WS2812 (or compatible) LEDs on the back of the display modules.
+  #ifndef BACKLIGHTS_PIN
   #define BACKLIGHTS_PIN (42)
+  #endif
 
   // Buttons, active low, externally pulled up (with actual resistors!)
   #define BUTTON_POWER_PIN (0)
@@ -146,7 +148,9 @@
 
 #ifdef HARDWARE_MARVELTUBES_CLOCK  // fake chinese clock pinout XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
   // WS2812 (or compatible) LEDs on the back of the display modules.
+#ifndef BACKLIGHTS_PIN
   #define BACKLIGHTS_PIN (38)
+#endif
 
   // Buttons, active low, externally pulled up (with actual resistors!)
   #define BUTTON_LEFT_PIN (13)

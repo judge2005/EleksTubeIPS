@@ -443,6 +443,28 @@ void onTimezoneChanged(ConfigItem<String> &tzItem) {
 	timeSync->sync();
 }
 
+void createSSID();
+bool updateMdnsHostnameIfRunning(const char* newHostname, const char* instanceName);
+
+template<class T>
+void onHostnameChanged(ConfigItem<T> &item) {
+	config.commit();
+	updateMdnsHostnameIfRunning(hostName.value.c_str(), hostName.value.c_str());
+	if (hostnameParam != nullptr) {
+		hostnameParam->setValue(hostName.value.c_str());
+	}
+	if (WiFi.isConnected()) {
+		WiFi.disconnect();
+	}
+	createSSID();
+	wifiManager->setAPCredentials(ssid.c_str(), apPassword.value.c_str());
+	if (wifiManager->isAP()) {
+		WiFi.softAP(ssid.c_str(), apPassword.value.c_str());
+	}
+	wifiManager->setHostname(hostName.value.c_str());
+	wifiManager->connect();
+}
+
 // EspSNTPTimeSync::setTz() copies a new time zone over the TZ environment variable, which is only as
 // long as the time zone the clock started with. A longer one overwrote the heap, which could restart
 // the clock before the new time zone was saved. Make room for the longest the setting holds.
@@ -1326,10 +1348,6 @@ void updateValue(int screen, String pair) {
 		// Order of below is important to maintain external consistency
 		broadcastUpdate(*item);
 		item->notify();
-		if (_key == "hostname") {
-			config.commit();
-			updateMdnsHostnameIfRunning(hostName.value.c_str(), hostName.value.c_str());
-		}
 	} else if (_key == "get_weather") {
 		uint32_t value = WEATHER_UPDATE;
 		xQueueSend(weatherQueue, &value, 0);
@@ -2081,13 +2099,7 @@ protected:
     improv::Error setHostName(const char *hostName) override {
 		::hostName = hostName;
 		::hostName.put();
-		config.commit();
-		updateMdnsHostnameIfRunning(hostName, hostName);
-        if (WiFi.isConnected()) {
-            WiFi.disconnect();
-		}
-		wifiManager->setHostname(hostName);
-		wifiManager->connect();
+		::hostName.notify();
 
         return improv::Error::ERROR_NONE;
     }
@@ -2412,16 +2424,15 @@ void setup() {
 
 	menu = new eSPIMenu::Menu(&tfts->getSprite());
 
-	createSSID();
-
-	// MQTT topics and Home Assistant's unique IDs are made from this. It's what upstream used as the
-	// access point's name, which was made before the settings were read, so it has the default
-	// hostname rather than the clock's own. It stays the same so entities keep their IDs. Upstream
-	// made it again with the clock's own hostname when the Wi-Fi portal was saved, until a restart.
+	// MQTT topics and Home Assistant's unique IDs are made from this. Use the default
+	// hostname rather than the clock's own so it stays the same so entities keep their IDs.
 	mqttId = (chipId + hostName).substring(0, 31);
 
 	EEPROM.begin(2048);
 	initFromEEPROM();
+	createSSID();
+
+	hostName.setCallback(onHostnameChanged);
 
 	timeSync = new EspSNTPTimeSync(IPSClock::getTimeZone().value, asyncTimeSetCallback, asyncTimeErrorCallback);
 	timeSync->init();

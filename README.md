@@ -12,7 +12,7 @@ There are also other ways to [configure the WiFi connection](https://github.com/
 
 This firmware uses the WiFi support that your clock already has to sync the time with the internet and to provide an easy way to configure the clock and change the display:
 
-* It can display the time, the date or a weather forecast.
+* It can display the time, the date, a weather forecast or a slideshow.
 * It synchronizes the time with NTP so it is very accurate.
 * It automatically handles timezone and DST conversions.
 * All clock configurarion is done using a web interface.
@@ -20,7 +20,7 @@ This firmware uses the WiFi support that your clock already has to sync the time
   * Set the hours the clock is on
   * Switch between a six digit clock showing seconds and a four digit AM/PM display
   * Enable/disable leading zeros
-  * Switch the display between time, date and the weather
+  * Switch the display between time, date, weather and a slideshow
   * Set the date format
   * Set the backlight effects and colors
   * Upload, delete and select the images used for the clock display
