@@ -9,6 +9,8 @@
 #include <ConfigItem.h>
 #include <TFT_eSPI.h>
 
+#define RAIN_TUBE_COUNT 6
+
 class DigitalRainAnimation {
 public:
   DigitalRainAnimation();
@@ -26,8 +28,8 @@ public:
   void setup(int new_line_len_min, int new_line_len_max, int matrix_timeFrame);
   // update state, return true if a redraw is necessary
   boolean loop();
-  // draw next frame
-  void animate(uint8_t brightness);
+  // draw the next tube's frame, and return the tube number
+  uint8_t animate(uint8_t brightness);
   //a function to stop animation.
   void pause();
   //a function to resume animation.
@@ -40,6 +42,8 @@ private:
   int width, height;             //width, height of display
   int numOfline;                 //number of calculated line
   int numOfRows;                 //number of calculated row
+  int displayWidth;
+  uint8_t activeTube = 0;
   uint8_t fontSize;              //default font size 1
   uint8_t lineWidth;             //default line width
   uint8_t letterHeight;          //default letter height
@@ -51,6 +55,8 @@ private:
   uint32_t lastCycleTime;
   uint32_t lastNotifyTime = 0;    //last time a hue change was sent to the web UI and MQTT
   uint32_t cycleMs;
+  uint8_t pendingFrames = 0;
+  uint8_t nextTube = 0;
   std::vector<int8_t> line_length;  //dynamic array for each line of vertical length
   std::vector<int8_t> line_pos;     //dynamic array for each line Y position
   std::vector<std::vector<char>> line_chars;

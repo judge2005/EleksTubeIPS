@@ -63,6 +63,36 @@ uint8_t *StaticSprite::output_buffer = NULL;
 uint8_t StaticSprite::output_buffer[(TFT_HEIGHT * TFT_WIDTH + 1) * sizeof(uint16_t)];
 #endif
 
+void StaticSprite::pushSprite(int32_t x, int32_t y) {
+#ifdef USE_DMA
+  getTFT()->dmaWait();
+  if (getColorDepth() == 16) {
+    getTFT()->pushImageDMA(x, y, width(), height(), (uint16_t const*)output_buffer);
+    return;
+  }
+#endif
+  TFT_eSprite::pushSprite(x, y);
+}
+
+void StaticSprite::pushSprite(int32_t x, int32_t y, uint16_t transparent) {
+#ifdef USE_DMA
+  getTFT()->dmaWait();
+#endif
+  TFT_eSprite::pushSprite(x, y, transparent);
+}
+
+bool StaticSprite::pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+#ifdef USE_DMA
+  getTFT()->dmaWait();
+  if (getColorDepth() == 16 && sx == 0 && sw == width()) {
+    uint16_t const* image = (uint16_t const*)output_buffer + sy * width();
+    getTFT()->pushImageDMA(tx, ty, sw, sh, image);
+    return true;
+  }
+#endif
+  return TFT_eSprite::pushSprite(tx, ty, sx, sy, sw, sh);
+}
+
 void StaticSprite::pushImageWithTransparency(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint16_t transparentColor)
 {
   if (data == nullptr) return;
@@ -218,6 +248,7 @@ DigitalRainAnimation& TFTs::getMatrixAnimator() {
   static DigitalRainAnimation *animator = NULL;
 
   if (animator == NULL) {
+    waitDMA();
     animator = new DigitalRainAnimation();
     animator->init(&getSprite());
   }
@@ -239,14 +270,14 @@ StaticSprite& TFTs::getSprite() {
   return *sprite;
 }
 
-static TFT_eSprite *statusSprite = NULL;
+static StaticSprite *statusSprite = NULL;
 
 // The status sprite has four bits a pixel, so it's drawn in indexes into this
 enum { STATUS_BLACK, STATUS_GOLD, STATUS_WHITE };
 static const uint16_t statusPalette[16] = { TFT_BLACK, TFT_GOLD, TFT_WHITE };
 
 // Its 1-5K are only allocated while a status is shown, see checkStatus()
-TFT_eSprite& TFTs::getStatusSprite(int16_t height) {
+StaticSprite& TFTs::getStatusSprite(int16_t height) {
   if (statusSprite == NULL) {
     statusSprite = new StaticSprite(tfts);
     statusSprite->setColorDepth(4);
@@ -463,6 +494,7 @@ void TFTs::showStatus(unsigned long duration) {
 
 void TFTs::printlnAll(const char* s) {
   claim();
+  waitDMA();
 
   uint8_t saved = chip_select.getDigitMap();
   chip_select.setAll();
@@ -480,6 +512,7 @@ void TFTs::printlnAll(const char* s) {
 
 void TFTs::printAll(const char* s) {
   claim();
+  waitDMA();
 
   uint8_t saved = chip_select.getDigitMap();
   chip_select.setAll();
@@ -516,17 +549,17 @@ void TFTs::drawStatus(uint8_t digit) {
       drawLabelled(*this, *statusSprite, statusTexts[n].label, statusTexts[n].value, statusTexts[n].split);
     }
 
-#ifdef USE_DMA
-  while(dmaBusy()) {
-    delay(1);
-  }
-#endif
     statusSprite->pushSprite(0, height() - statusSprite->height());
   }
 }
 
 // Draws the status on every display it's on. Changes which displays are selected.
 void TFTs::drawStatusEverywhere() {
+  if (!statusSet || statusSprite == NULL || !statusSprite->created()) {
+    return;
+  }
+
+  dmaWait();
   if (statusCount == 0) {
     chip_select.setAll();
     drawStatus(HOURS_TENS);  // The same on all of them
@@ -547,30 +580,30 @@ void TFTs::animateRain() {
 
   if (animator.loop()) {
     claim();
+    waitDMA();
 
     uint8_t saved = chip_select.getDigitMap();
-    chip_select.setAll();
 
   #ifndef SMOOTH_FONT
-    TFT_eSprite& sprite = getSprite();
+    StaticSprite& sprite = getSprite();
     sprite.setFreeFont(MATRIX_FONT);                   // Select the font
-  #endif
+    uint8_t tube = animator.animate(dimming);
+    chip_select.setDigit(tube);
+    pushRain(sprite, tube);
+  #else
+    chip_select.setAll();
     animator.animate(dimming);
-  #ifndef SMOOTH_FONT
-    pushRain(sprite);
   #endif
     drawStatusEverywhere();
 
-    chip_select.setDigitMap(saved, true);
+    // chip_select.setDigitMap(saved, true);
 
     release();
   }
 }
 
-// Pushes a frame of rain to every display, except where a status is on the displays that show one.
-// Rain there would cover the status until drawStatusEverywhere() draws it again, which flickers, and
-// more so on the displays it draws last. Call it with every display selected.
-void TFTs::pushRain(TFT_eSprite &sprite) {
+// Pushes one tube's frame from the virtual rain canvas.
+void TFTs::pushRain(StaticSprite &sprite, uint8_t tube) {
   if (!statusSet || statusSprite == NULL || !statusSprite->created()) {
     sprite.pushSprite(0, 0);
     return;
@@ -579,21 +612,20 @@ void TFTs::pushRain(TFT_eSprite &sprite) {
   int16_t statusTop = height() - statusSprite->height();
   sprite.pushSprite(0, 0, 0, 0, width(), statusTop);
 
-  // The rest of the rain goes on the displays without a status
-  uint8_t all = chip_select.getDigitMap();
-  uint8_t without = 0;
+  bool hasStatus = statusCount == 0;
   if (statusCount > 0) {
-    without = all;
     for (uint8_t n = 0; n < statusCount; n++) {
-      without &= ~(1 << displaysFromLeft[n]);
+      if (displaysFromLeft[n] == tube) {
+        hasStatus = true;
+        break;
+      }
     }
   }
-
-  if (without != 0) {
-    chip_select.setDigitMap(without);
-    sprite.pushSprite(0, statusTop, 0, statusTop, width(), height() - statusTop);
-    chip_select.setDigitMap(all);
+  if (hasStatus) {
+    return;
   }
+
+  sprite.pushSprite(0, statusTop, 0, statusTop, width(), height() - statusTop);
 }
 
 void TFTs::drawMeter(int val, bool first, const char *legend) {
@@ -608,6 +640,7 @@ void TFTs::drawMeter(int val, bool first, const char *legend) {
   int r = width() / 2;
 
   claim();
+  waitDMA();
   uint8_t saved = chip_select.getDigitMap();
 
   chip_select.setAll();
@@ -698,8 +731,9 @@ void TFTs::begin(fs::FS& fs) {
 #endif
   
   // Clear all displays
+  dmaWait();
   fillScreen(TFT_BLACK);
-
+  dmaWait();
   invalidateAllDigits();
 
   // Turn power on to displays.
@@ -709,6 +743,7 @@ void TFTs::begin(fs::FS& fs) {
 }
 
 void TFTs::enableAllDisplays() {
+  waitDMA();
   chip_select.setAll();
   writecommand(0x29); // Display ON
   TFT_BACKLIGHT_ON;
@@ -716,6 +751,7 @@ void TFTs::enableAllDisplays() {
 }
 
 void TFTs::disableAllDisplays() {
+  waitDMA();
   chip_select.setAll();
   writecommand(0x28); // Display OFF
   TFT_BACKLIGHT_OFF;
@@ -746,23 +782,17 @@ void TFTs::showDigit(uint8_t digit) {
   }
 
   if (*icons[digit] == 0) {
-#ifdef USE_DMA
-    while(dmaBusy()) {
-      delay(1);
-    }
-#endif
+    waitDMA();
     chip_select.setDigit(digit);
     fillScreen(TFT_BLACK);
     drawStatus(digit);
   } else {
     unsigned long start = millis();
-    TFT_eSprite& sprite = drawImage(digit);
+    StaticSprite& sprite = drawImage(digit);
 #ifdef DEBUG_OUTPUT
     Serial.printf("Draw image took %d ms\n", millis() - start);
 #endif
-#ifndef USE_DMA
     sprite.pushSprite(0,0);
-#endif
     drawStatus(digit);
   }
 }
@@ -1023,17 +1053,6 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
   sprite.setSwapBytes(true);
 
   // 0,0 coordinates are top left
-  int spriteRow = 0;
-#ifdef USE_DMA
-  int dmaBufRows = 0;
-  spriteRow = h + imgYOffset;
-  if (h != sprite.height()) {
-      while (dmaBusy()) {
-        delay(1);
-      }
-      pushImageDMA(0, spriteRow, sprite.width(), sprite.height() - spriteRow, (uint16_t const*)(&StaticSprite::output_buffer[sprite.width() * spriteRow * 2]));
-  }
-#endif
   // dimColor() takes a uint16_t, so keep -1 meaning 'use the palette'
   int oneBitColor = monochromeColor >= 0 ? dimColor(monochromeColor) : -1;
 
@@ -1168,26 +1187,7 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
     } else {
       sprite.pushImage(x, spriteRow, w, 1, (uint16_t*)outputBuffer);
     }
-#ifdef USE_DMA
-    dmaBufRows++;
-    if (dmaBufRows == 10) {
-      while (dmaBusy()) {
-        delay(1);
-      }
-      pushImageDMA(0, spriteRow, sprite.width(), dmaBufRows, (uint16_t const*)(&StaticSprite::output_buffer[sprite.width() * spriteRow * 2]));
-      dmaBufRows = 0;
-    }
-#endif
   }
-
-#ifdef USE_DMA
-  if (dmaBufRows != 0 || spriteRow != 0) {
-      while (dmaBusy()) {
-        delay(1);
-      }
-      pushImageDMA(0, 0, sprite.width(), spriteRow + dmaBufRows, (uint16_t const*)(&StaticSprite::output_buffer[0]));
-  }
-#endif
 
   sprite.setSwapBytes(oldSwapBytes);
 
@@ -1199,6 +1199,7 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
 }
 
 bool TFTs::LoadImageIntoBuffer(const char* filename) {
+  //waitDMA();
   bool loaded = false;
 
   // No exists() check first, it opens the file too
@@ -1226,7 +1227,7 @@ bool TFTs::LoadImageIntoBuffer(const char* filename) {
   return loaded;
 }
 
-TFT_eSprite& TFTs::drawImage(uint8_t digit) {
+StaticSprite& TFTs::drawImage(uint8_t digit) {
 #ifdef DEBUG_OUTPUT
   uint32_t StartTime = millis();
 #endif
@@ -1234,11 +1235,7 @@ TFT_eSprite& TFTs::drawImage(uint8_t digit) {
 
   yield();
 
-#ifdef USE_DMA
-  while(dmaBusy()) {
-    delay(1);
-  }
-#endif
+  waitDMA();
   chip_select.setDigit(digit);
 
   if (showDigits == IPSClock::WEATHER) {
@@ -1252,13 +1249,6 @@ TFT_eSprite& TFTs::drawImage(uint8_t digit) {
   strcat(filename, ".bmp");
   
   LoadImageIntoBuffer(filename);
-  // }
-#ifdef USE_DMA
-  else {
-    TFT_eSprite& sprite = getSprite();
-    pushImageDMA(0, 0, sprite.width(), sprite.height(), (uint16_t const*)(&StaticSprite::output_buffer[0]));
-  }
-#endif
 
   return getSprite();
 #ifdef DEBUG_OUTPUT

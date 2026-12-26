@@ -1,0 +1,11 @@
+diff --git a/Extensions/Sprite.h b/Extensions/Sprite.h
+--- a/Extensions/Sprite.h
++++ b/Extensions/Sprite.h
+@@ -12,6 +12,7 @@ class TFT_eSprite : public TFT_eSPI {
+  public:
+ 
+   explicit TFT_eSprite(TFT_eSPI *tft);
++  inline TFT_eSPI *getTFT() { return _tft; }
+   ~TFT_eSprite(void);
+ 
+            // Create a sprite of width x height pixels, return a pointer to the RAM area

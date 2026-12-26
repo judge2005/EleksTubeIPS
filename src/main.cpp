@@ -594,11 +594,13 @@ void onButtonEvent(const Button *button, Button::Event evt) {
 	// ... like the menu
 #ifdef BUTTON_MENU_PINS
 	if (button == rightButton && evt == Button::button_clicked && menuDrawn) {
+		tfts->waitDMA();
 		menu->down();
 		tfts->getSprite().pushSprite(0, 0);
 	}
 
 	if (button == leftButton && evt == Button::button_clicked  && menuDrawn) {
+		tfts->waitDMA();
 		menu->up();
 		tfts->getSprite().pushSprite(0, 0);
 	}
@@ -621,6 +623,7 @@ void onButtonEvent(const Button *button, Button::Event evt) {
 		if (evt == Button::button_clicked) {
 			if (menuDrawn) {
 				setFace(menu->getSelectedText());
+				tfts->waitDMA();
 				tfts->fillScreen(TFT_BLACK);
 				tfts->invalidateAllDigits();
 				menuDrawn = false;
@@ -977,10 +980,6 @@ void clockTaskFn(void *pArg) {
 #define DEFAULT_WEATHER_SLEEP (pdMS_TO_TICKS(15 * 60 * 1000))
 #define FIRST_WEATHER_UPTIME (30 * 1000UL)	// ms
 
-#ifdef USE_DMA
-#error "Wait for the last DMA transfer before lending the display buffer to TLS in weatherTaskFn()"
-#endif
-
 void weatherTaskFn(void *pArg) {
 	TickType_t toSleep = DEFAULT_WEATHER_SLEEP;
 	bool lendDisplayBuffer = true;
@@ -1030,7 +1029,8 @@ void weatherTaskFn(void *pArg) {
 			// and this task tries to retrieve the forecast at the same time.
 			xSemaphoreTake(memMutex, portMAX_DELAY);
 			// The displays aren't drawn while this holds memMutex, so TLS can have their buffer, the
-			// biggest block of memory the clock has. Transfers to the displays aren't DMA, so they've finished.
+			// biggest block of memory the clock has. Wait for any DMA transfer from it to finish first.
+			tfts->waitDMA();
 			if (lendDisplayBuffer) {
 				TLSArena::begin(StaticSprite::output_buffer, sizeof(StaticSprite::output_buffer));
 			}
@@ -1967,6 +1967,7 @@ void initFacesMenu() {
 
 // After TLS has had the display buffer, see updateDisplays()
 void redrawMenu() {
+	tfts->waitDMA();
 	tfts->getSprite().fillSprite(MENU_ITEM_BACKGROUND);
 	menu->show();
 	tfts->getSprite().pushSprite(0, 0);

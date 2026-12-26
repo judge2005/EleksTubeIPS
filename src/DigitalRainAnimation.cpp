@@ -14,9 +14,10 @@ void DigitalRainAnimation::prepareAnim()
 
   unsigned long timeFrame = getMsDelay();
   lastDrawTime = millis() - timeFrame;
-  width = _gfx->width();
+  displayWidth = _gfx->width();
+  width = displayWidth * RAIN_TUBE_COUNT;
   height = _gfx->height();
-  _gfx->fillRect(0, 0, width, height, 0);
+  _gfx->fillRect(0, 0, displayWidth, height, 0);
 #ifdef DIM_WITH_TFT_BACKLIGHT_PIN
   _gfx->setTextColor(hsv2rgb565(getMatrixHue(), getMatrixSaturation(), getMatrixValue()), 0);
 #else
@@ -110,10 +111,15 @@ void DigitalRainAnimation::lineAnimation2(int startX, int lineNum, int dropIndex
 void DigitalRainAnimation::lineAnimation(int lineNum)
 {
   int startX = lineNum * lineWidth;
-  _gfx->fillRect(startX, 0, lineWidth, height, 0);
+  int tubeOrigin = activeTube * displayWidth;
+  int spriteX = startX - tubeOrigin;
+  if (spriteX < 0 || spriteX >= displayWidth) {
+    return;
+  }
+  _gfx->fillRect(spriteX, 0, lineWidth, height, 0);
 
   int dropIndex = lineNum * 2;
-  lineAnimation2(startX, lineNum, dropIndex);
+  lineAnimation2(spriteX, lineNum, dropIndex);
 
   line_pos[dropIndex]++;
   if (line_pos[dropIndex] >= line_length[dropIndex] + numOfRows)
@@ -122,7 +128,7 @@ void DigitalRainAnimation::lineAnimation(int lineNum)
   }
 
   dropIndex++;
-  lineAnimation2(startX, lineNum, dropIndex);
+  lineAnimation2(spriteX, lineNum, dropIndex);
 
   line_pos[dropIndex]++;
   if (line_pos[dropIndex] >= line_length[dropIndex] + numOfRows)
@@ -217,6 +223,10 @@ boolean DigitalRainAnimation::loop()
     resetKey();
   }
 
+  if (pendingFrames > 0) {
+    return true;
+  }
+
   if (((currentTime - lastDrawTime) < getMsDelay()))
   {
     return false;
@@ -226,20 +236,33 @@ boolean DigitalRainAnimation::loop()
     return false;
   }
 
+  pendingFrames = RAIN_TUBE_COUNT;
+  lastDrawTime = millis();
   return true;
 }
 
 // draw next frame
-void DigitalRainAnimation::animate(uint8_t brightness) {
+uint8_t DigitalRainAnimation::animate(uint8_t brightness) {
   this->brightness = brightness;
   
+  uint8_t tube = nextTube;
+  activeTube = tube;
   if (isPlaying)
   {
-    for (int i = 0; i < numOfline; i++)
+    int firstLine = tube == 0 ? 0 : (tube * displayWidth + lineWidth - 1) / lineWidth;
+    int lastLine = ((tube + 1) * displayWidth + lineWidth - 1) / lineWidth;
+    if (lastLine > numOfline) {
+      lastLine = numOfline;
+    }
+    for (int i = firstLine; i < lastLine; i++)
       lineAnimation(i);
   }
 
-  lastDrawTime = millis();
+  nextTube = (nextTube + 1) % RAIN_TUBE_COUNT;
+  if (pendingFrames > 0) {
+    pendingFrames--;
+  }
+  return tube;
 }
 
 // a function to stop animation.

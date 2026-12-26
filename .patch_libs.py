@@ -11,6 +11,7 @@ PATCHES = {
     # A web connection that came in when there wasn't the memory for it was freed, then used by lwIP,
     # which stopped the program with "tcp_receive: wrong state"
     "AsyncTCP": "patches/AsyncTCP.patch",
+    "TFT_eSPI": "patches/TFT_eSPI.patch",
 }
 
 def git(library, *args):
