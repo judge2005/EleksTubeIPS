@@ -64,6 +64,8 @@ IRAMPtrArray<const char*> manifest {
 	"EleksTubeIPS V1 Replacement Firmware",
 #elif defined(HARDWARE_Elekstube_CLOCK_V2)
 	"EleksTubeIPS V2 Replacement Firmware",
+#elif defined(HARDWARE_NovelLife_CLOCK)
+	"NovelLife Replacement Firmware",
 #elif defined(HARDWARE_NovelLife_SE_CLOCK)
 	"NovelLife SE Replacement Firmware",
 #elif defined(HARDWARE_SI_HAI_CLOCK)
@@ -167,6 +169,8 @@ StringConfigItem hostName("hostname", 63, "punkcyber");
 StringConfigItem hostName("hostname", 63, "elekstubeips");
 #elif defined(HARDWARE_Elekstube_CLOCK_V2)
 StringConfigItem hostName("hostname", 63, "elekstubeipsv2");
+#elif defined(HARDWARE_NovelLife_CLOCK)
+StringConfigItem hostName("hostname", 63, "novellife");
 #elif defined(HARDWARE_NovelLife_SE_CLOCK)
 StringConfigItem hostName("hostname", 63, "novellifese");
 #elif defined(HARDWARE_SI_HAI_CLOCK)

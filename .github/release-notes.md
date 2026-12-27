@@ -18,6 +18,7 @@ NOTE: littlefs8MB-$version$.bin, bootloader8MB.bin and partitions8MB.bin are onl
 |---|---|
 | EleksTube IPS V1, Xunfeng IPS | `firmware-elekstubev1-$version$.bin` |
 | EleksTube IPS V2 | `firmware-elekstubev2-$version$.bin` |
+| NovelLife with six buttons | `firmware-novellife-$version$.bin` |
 | NovelLife SE | `firmware-novellifese-$version$.bin` |
 | Si Hai | `firmware-sihai-$version$.bin` |
 | PCBWay PunkCyber | `firmware-punkcyber-$version$.bin` |

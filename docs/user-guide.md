@@ -196,7 +196,7 @@ Details of the clock, mostly for troubleshooting:
 
 ## Clock buttons
 
-EleksTube and PCBWay PunkCyber clocks have four buttons: left, right, mode and power. The Si Hai has the same four, and the IPSTube has just power. The firmware doesn't use the NovelLife SE's buttons.
+EleksTube and PCBWay PunkCyber clocks have four buttons: left, right, mode and power. The Si Hai has the same four, and the IPSTube has just power. The NovelLife's are under its right four tubes, in the order left, mode, right and power, and you press the tube. The firmware doesn't use the NovelLife SE's buttons.
 
 When the screen saver is running, pressing any button stops it, and does nothing else.
 

@@ -38,6 +38,7 @@ This firmware uses the WiFi support that your clock already has to sync the time
   * EleksTube v1
   * Elekstube v2
   * Si Hai
+  * NovelLife, the model with six buttons
   * NovelLife SE
   * PCBWay 'Punkcyber'
   * IPSTube, with and without underlighting and with and without hardware dimming
