@@ -132,6 +132,11 @@ GPIOButton *leftButton;	// open == high, closed == low
 #ifdef BUTTON_POWER_PIN
 GPIOButton *powerButton;	// open == high, closed == low
 #endif
+#if defined(BUTTON_TIME_PIN) && defined(BUTTON_DATE_PIN)
+#define BUTTON_DISPLAY_PINS
+GPIOButton *timeButton;	// open == high, closed == low
+GPIOButton *dateButton;	// open == high, closed == low
+#endif
 
 AsyncWebServer *server = new AsyncWebServer(80);
 AsyncWebSocket *ws = new AsyncWebSocket("/ws"); // access at ws://[esp ip]/ws
@@ -595,6 +600,18 @@ void onButtonEvent(const Button *button, Button::Event evt) {
 #endif
 	// Now we know the clock is on so we can do more interactive stuff...
 
+#ifdef BUTTON_DISPLAY_PINS
+	// ... like going straight to the time or the date
+	if ((button == timeButton || button == dateButton) && evt == Button::button_clicked && !menuDrawn) {
+		IntConfigItem &display = IPSClock::getTimeOrDate();
+		display.value = button == timeButton ? IPSClock::TIME : IPSClock::DATE;
+		display.put();
+		broadcastUpdate(display);
+		display.notify();
+		return;
+	}
+#endif
+
 	// ... like the menu
 #ifdef BUTTON_MENU_PINS
 	if (button == rightButton && evt == Button::button_clicked && menuDrawn) {
@@ -688,6 +705,10 @@ void readButtons() {
 #endif
 #ifdef BUTTON_POWER_PIN
 	powerButton->getEvent();
+#endif
+#ifdef BUTTON_DISPLAY_PINS
+	timeButton->getEvent();
+	dateButton->getEvent();
 #endif
 }
 
@@ -929,6 +950,13 @@ void clockTaskFn(void *pArg) {
 	powerButton = new GPIOButton(BUTTON_POWER_PIN, false);
 
 	powerButton->setCallback(queueButtonEvent);
+#endif
+#ifdef BUTTON_DISPLAY_PINS
+	timeButton = new GPIOButton(BUTTON_TIME_PIN, false);
+	dateButton = new GPIOButton(BUTTON_DATE_PIN, false);
+
+	timeButton->setCallback(queueButtonEvent);
+	dateButton->setCallback(queueButtonEvent);
 #endif
 
 	screenSaver->reset();

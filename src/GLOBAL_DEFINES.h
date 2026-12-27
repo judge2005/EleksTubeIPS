@@ -109,7 +109,9 @@
   // WS2812 (or compatible) LEDs on the back of the display modules.
   #define BACKLIGHTS_PIN (12)
 
-  // Buttons, active low, one under each tube. The leftmost two are on GPIO 2 and 27.
+  // Buttons, active low, one under each tube, from left to right
+  #define BUTTON_TIME_PIN (2)
+  #define BUTTON_DATE_PIN (27)
   #define BUTTON_LEFT_PIN (33)
   #define BUTTON_MODE_PIN (32)
   #define BUTTON_RIGHT_PIN (35)
