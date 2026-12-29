@@ -3,6 +3,9 @@
 #include <WiFi.h>
 #include "matrix-code-14.h"
 #include <byteswap.h>
+#ifdef ESP32
+#include <esp_heap_caps.h>
+#endif
 
 #ifdef TFT_BACKLIGHT_PIN
   #define TFT_BACKLIGHT_OFF  digitalWrite(TFT_BACKLIGHT_PIN, TFT_BACKLIGHT_OFF_VALUE);
@@ -20,7 +23,7 @@
   #undef TFT_BACKLIGHT_INIT
   #define SET_DIMMING(lvl) ledcWrite(TFT_PWM_CHANNEL, TFT_BACKLIGHT_ON_VALUE == 1 ? lvl: 255 - lvl);
 
-  #define TFT_BACKLIGHT_INIT ledcSetup(TFT_BACKLIGHT_PIN, TFT_PWM_FREQ, TFT_PWM_RESOLUTION); \
+  #define TFT_BACKLIGHT_INIT ledcSetup(TFT_PWM_CHANNEL, TFT_PWM_FREQ, TFT_PWM_RESOLUTION); \
     ledcAttachPin(TFT_BACKLIGHT_PIN, TFT_PWM_CHANNEL); \
     ledcChangeFrequency(TFT_PWM_CHANNEL, TFT_PWM_FREQ, TFT_PWM_RESOLUTION);
   #define TFT_BACKLIGHT_OFF  ledcWrite(TFT_PWM_CHANNEL, TFT_BACKLIGHT_ON_VALUE == 1 ? 0 : 255);
@@ -32,6 +35,11 @@
 #define MATRIX_FONT &matrix_code_nfi14pt7b
 
 #define DARKER_GREY 0x18E3
+
+// Number of horizontal strips dividing the single output_buffer ring
+#ifndef DMA_STRIP_COUNT
+  #define DMA_STRIP_COUNT 4
+#endif
 
 // Clipping macro for pushImage
 #define PI_CLIP                                        \
@@ -63,32 +71,203 @@ uint8_t *StaticSprite::output_buffer = NULL;
 uint8_t StaticSprite::output_buffer[(TFT_HEIGHT * TFT_WIDTH + 1) * sizeof(uint16_t)];
 #endif
 
+// ---------------------------------------------------------------------------
+// Single-buffer Strip Ring & Asynchronous DMA Scheduler
+// ---------------------------------------------------------------------------
+namespace {
+  struct StripJob {
+    uint8_t digit;       // Target tube (0..NUM_DIGITS-1) or 0xFF for current chip_select
+    uint8_t slot;        // Strip slot index inside StaticSprite::output_buffer (0..DMA_STRIP_COUNT-1) or 0xFF for full-canvas
+    int16_t x;           // Destination X on TFT
+    int16_t y;           // Destination Y on TFT
+    int16_t w;           // Width in pixels
+    int16_t h;           // Height in pixels
+  };
+
+  constexpr int kMaxQueuedStrips = DMA_STRIP_COUNT * 2;
+  constexpr int kStripMaxLines = (TFT_HEIGHT + DMA_STRIP_COUNT - 1) / DMA_STRIP_COUNT;
+  constexpr size_t kStripMaxBytes = (size_t)TFT_WIDTH * kStripMaxLines * sizeof(uint16_t);
+
+  StripJob stripQueue[kMaxQueuedStrips];
+  volatile int qHead = 0;       // Next job to kick off or currently in-flight on SPI DMA
+  volatile int qTail = 0;       // Next free queue entry for producer
+  volatile bool dmaActive = false;
+  uint8_t activeDigit = 0xFF;   // Digit currently selected on chip_select by DMA engine
+  uint8_t nextWriteSlot = 0;    // Rotating strip slot index in output_buffer (0..DMA_STRIP_COUNT-1)
+
+#ifdef PSRAM_SPRITE
+  // ESP32-S3 cannot run SPI DMA directly from PSRAM, so two internal DRAM bounce
+  // buffers ping-pong each queued strip out to SPI while the ring slots live in PSRAM.
+  uint16_t *psramBounceBuf[2] = { NULL, NULL };
+  uint8_t psramBounceIdx = 0;
+  bool psramBounceReady = false;
+
+  void ensurePsramBounce() {
+    if (psramBounceBuf[0] == NULL) {
+      psramBounceBuf[0] = (uint16_t*)heap_caps_malloc(kStripMaxBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+      psramBounceBuf[1] = (uint16_t*)heap_caps_malloc(kStripMaxBytes, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+      psramBounceReady = (psramBounceBuf[0] != NULL && psramBounceBuf[1] != NULL);
+    }
+  }
+#endif
+
+  inline uint16_t* slotPtr(uint8_t slot) {
+    return (uint16_t*)(StaticSprite::output_buffer + (size_t)slot * kStripMaxBytes);
+  }
+
+  inline bool queueEmpty() {
+    return qHead == qTail;
+  }
+
+  inline bool queueFull() {
+    return ((qTail + 1) % kMaxQueuedStrips) == qHead;
+  }
+
+  // Returns true if any queued or currently-transmitting DMA job references `slot`.
+  bool isSlotBusy(uint8_t slot) {
+    int idx = qHead;
+    while (idx != qTail) {
+      if (stripQueue[idx].slot == slot) {
+        return true;
+      }
+      idx = (idx + 1) % kMaxQueuedStrips;
+    }
+    return false;
+  }
+
+  // Returns true if the entire output_buffer is being used as a full-screen canvas
+  // by an in-flight or queued job (e.g., Weather or DigitalRain).
+  bool isFullCanvasBusy() {
+    int idx = qHead;
+    while (idx != qTail) {
+      if (stripQueue[idx].slot == 0xFF) {
+        return true;
+      }
+      idx = (idx + 1) % kMaxQueuedStrips;
+    }
+    return false;
+  }
+
+  // Advances the DMA state machine: if the active DMA transfer has finished,
+  // retires its job (freeing its strip slot) and immediately starts the next queued strip.
+  void serviceStripQueue(TFTs *tfts) {
+#ifdef USE_DMA
+    if (dmaActive) {
+      if (tfts->dmaBusy()) {
+        return;
+      }
+      dmaActive = false;
+      qHead = (qHead + 1) % kMaxQueuedStrips;
+    }
+
+    if (!dmaActive && !queueEmpty()) {
+      const StripJob &job = stripQueue[qHead];
+      if (job.digit != 0xFF && job.digit != activeDigit) {
+        tfts->chip_select.setDigit(job.digit);
+        activeDigit = job.digit;
+      }
+
+      const uint16_t *src = (job.slot == 0xFF)
+        ? ((const uint16_t*)StaticSprite::output_buffer + (size_t)job.y * TFT_WIDTH)
+        : slotPtr(job.slot);
+
+#ifdef PSRAM_SPRITE
+      ensurePsramBounce();
+      if (psramBounceReady) {
+        size_t bytes = (size_t)job.w * job.h * sizeof(uint16_t);
+        uint16_t *dst = psramBounceBuf[psramBounceIdx];
+        memcpy(dst, src, bytes);
+        psramBounceIdx ^= 1;
+        tfts->pushImageDMA(job.x, job.y, job.w, job.h, dst);
+        dmaActive = true;
+        return;
+      }
+#endif
+      tfts->pushImageDMA(job.x, job.y, job.w, job.h, src);
+      dmaActive = true;
+    }
+#endif
+  }
+
+  // Blocks ONLY until `slot` is no longer in-flight or queued, servicing the DMA
+  // queue while waiting so subsequent strips keep advancing.
+  void waitForSlotFree(TFTs *tfts, uint8_t slot) {
+#ifdef USE_DMA
+    while (isSlotBusy(slot) || isFullCanvasBusy() || queueFull()) {
+      serviceStripQueue(tfts);
+      if (dmaActive && tfts->dmaBusy()) {
+        taskYIELD();
+      }
+    }
+#endif
+  }
+
+  // Blocks until ALL queued and active strip DMA jobs have completed.
+  void flushStripQueue(TFTs *tfts) {
+#ifdef USE_DMA
+    while (!queueEmpty() || dmaActive) {
+      serviceStripQueue(tfts);
+      if (dmaActive && tfts->dmaBusy()) {
+        tfts->dmaWait();
+      }
+    }
+    activeDigit = 0xFF;
+#endif
+  }
+
+  // Enqueues a strip job and immediately kicks off DMA if the SPI bus is idle.
+  void enqueueStripJob(TFTs *tfts, uint8_t digit, uint8_t slot, int16_t x, int16_t y, int16_t w, int16_t h) {
+#ifdef USE_DMA
+    while (queueFull()) {
+      serviceStripQueue(tfts);
+    }
+    stripQueue[qTail] = { digit, slot, x, y, w, h };
+    qTail = (qTail + 1) % kMaxQueuedStrips;
+    serviceStripQueue(tfts);
+#endif
+  }
+}
+
+void TFTs::waitDMA() {
+#ifdef USE_DMA
+  flushStripQueue(this);
+  dmaWait();
+#endif
+}
+
 void StaticSprite::pushSprite(int32_t x, int32_t y) {
 #ifdef USE_DMA
-  getTFT()->dmaWait();
-  if (getColorDepth() == 16) {
-    getTFT()->pushImageDMA(x, y, width(), height(), (uint16_t const*)output_buffer);
+  if (getColorDepth() == 16 && (uint8_t*)_img == output_buffer) {
+    flushStripQueue(tfts);
+    for (int32_t row = 0; row < height(); row += kStripMaxLines) {
+      int32_t lines = std::min((int32_t)kStripMaxLines, height() - row);
+      enqueueStripJob(tfts, 0xFF, 0xFF, x, y + row, width(), lines);
+    }
     return;
   }
+  flushStripQueue(tfts);
 #endif
   TFT_eSprite::pushSprite(x, y);
 }
 
 void StaticSprite::pushSprite(int32_t x, int32_t y, uint16_t transparent) {
 #ifdef USE_DMA
-  getTFT()->dmaWait();
+  flushStripQueue(tfts);
 #endif
   TFT_eSprite::pushSprite(x, y, transparent);
 }
 
 bool StaticSprite::pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
 #ifdef USE_DMA
-  getTFT()->dmaWait();
-  if (getColorDepth() == 16 && sx == 0 && sw == width()) {
-    uint16_t const* image = (uint16_t const*)output_buffer + sy * width();
-    getTFT()->pushImageDMA(tx, ty, sw, sh, image);
+  if (getColorDepth() == 16 && (uint8_t*)_img == output_buffer && sx == 0 && sw == width()) {
+    flushStripQueue(tfts);
+    for (int32_t row = 0; row < sh; row += kStripMaxLines) {
+      int32_t lines = std::min((int32_t)kStripMaxLines, sh - row);
+      enqueueStripJob(tfts, 0xFF, 0xFF, tx, ty + row, sw, lines);
+    }
     return true;
   }
+  flushStripQueue(tfts);
 #endif
   return TFT_eSprite::pushSprite(tx, ty, sx, sy, sw, sh);
 }
@@ -248,7 +427,7 @@ DigitalRainAnimation& TFTs::getMatrixAnimator() {
   static DigitalRainAnimation *animator = NULL;
 
   if (animator == NULL) {
-    waitDMA();
+    flushStripQueue(this);
     animator = new DigitalRainAnimation();
     animator->init(&getSprite());
   }
@@ -487,14 +666,16 @@ void TFTs::showStatus(unsigned long duration) {
   statusDuration = duration;
   statusSet = true;
 
+  flushStripQueue(this);
   uint8_t saved = chip_select.getDigitMap();
   drawStatusEverywhere();
+  flushStripQueue(this);
   chip_select.setDigitMap(saved, true);
 }
 
 void TFTs::printlnAll(const char* s) {
   claim();
-  waitDMA();
+  flushStripQueue(this);
 
   uint8_t saved = chip_select.getDigitMap();
   chip_select.setAll();
@@ -512,7 +693,7 @@ void TFTs::printlnAll(const char* s) {
 
 void TFTs::printAll(const char* s) {
   claim();
-  waitDMA();
+  flushStripQueue(this);
 
   uint8_t saved = chip_select.getDigitMap();
   chip_select.setAll();
@@ -536,6 +717,7 @@ void TFTs::drawStatus(uint8_t digit) {
   }
 
   if (statusSet && statusSprite != NULL) {
+    flushStripQueue(this);
     if (statusCount > 0) {
       uint8_t n = 0;
       while (n < statusCount && displaysFromLeft[n] != digit) {
@@ -559,12 +741,13 @@ void TFTs::drawStatusEverywhere() {
     return;
   }
 
-  dmaWait();
+  flushStripQueue(this);
   if (statusCount == 0) {
     chip_select.setAll();
     drawStatus(HOURS_TENS);  // The same on all of them
   } else {
     for (uint8_t n = 0; n < statusCount; n++) {
+      flushStripQueue(this);
       chip_select.setDigit(displaysFromLeft[n]);
       drawStatus(displaysFromLeft[n]);
     }
@@ -580,7 +763,7 @@ void TFTs::animateRain() {
 
   if (animator.loop()) {
     claim();
-    waitDMA();
+    flushStripQueue(this);
 
     uint8_t saved = chip_select.getDigitMap();
 
@@ -595,8 +778,6 @@ void TFTs::animateRain() {
     animator.animate(dimming);
   #endif
     drawStatusEverywhere();
-
-    // chip_select.setDigitMap(saved, true);
 
     release();
   }
@@ -640,7 +821,7 @@ void TFTs::drawMeter(int val, bool first, const char *legend) {
   int r = width() / 2;
 
   claim();
-  waitDMA();
+  flushStripQueue(this);
   uint8_t saved = chip_select.getDigitMap();
 
   chip_select.setAll();
@@ -727,7 +908,8 @@ void TFTs::begin(fs::FS& fs) {
   init();
 
 #ifdef USE_DMA
-  initDMA();
+  bool initiatedDMA = initDMA();
+  Serial.printf("DMA initiated: %s\n", initiatedDMA ? "yes" : "no");
 #endif
   
   // Clear all displays
@@ -743,7 +925,7 @@ void TFTs::begin(fs::FS& fs) {
 }
 
 void TFTs::enableAllDisplays() {
-  waitDMA();
+  flushStripQueue(this);
   chip_select.setAll();
   writecommand(0x29); // Display ON
   TFT_BACKLIGHT_ON;
@@ -751,7 +933,7 @@ void TFTs::enableAllDisplays() {
 }
 
 void TFTs::disableAllDisplays() {
-  waitDMA();
+  flushStripQueue(this);
   chip_select.setAll();
   writecommand(0x28); // Display OFF
   TFT_BACKLIGHT_OFF;
@@ -773,6 +955,14 @@ void TFTs::setDigit(uint8_t digit, const char *name, show_t show) {
   }
 }
 
+// Helper context passed from showDigit() down to LoadImageBytesIntoSprite() so
+// single-layer digits stream directly out of rotating strip slots in output_buffer
+// without waiting for previous digits' free strips to finish.
+namespace {
+  bool streamToDisplay = false;
+  uint8_t streamTargetDigit = 0xFF;
+}
+
 /* 
  * Displays the bitmap for the value to the given digit. 
  */
@@ -782,17 +972,38 @@ void TFTs::showDigit(uint8_t digit) {
   }
 
   if (*icons[digit] == 0) {
-    waitDMA();
+    flushStripQueue(this);
     chip_select.setDigit(digit);
     fillScreen(TFT_BLACK);
     drawStatus(digit);
-  } else {
-    unsigned long start = millis();
-    StaticSprite& sprite = drawImage(digit);
-#ifdef DEBUG_OUTPUT
-    Serial.printf("Draw image took %d ms\n", millis() - start);
+    return;
+  }
+
+  unsigned long start = millis();
+
+#ifdef USE_DMA
+  // Stream each strip directly into the next free ring slot in output_buffer and
+  // enqueue it for asynchronous SPI DMA. Never blocks unless the next strip slot
+  // is still actively being transmitted by DMA!
+  streamToDisplay = true;
+  streamTargetDigit = digit;
+  drawImage(digit);
+  streamToDisplay = false;
+  streamTargetDigit = 0xFF;
+  serviceStripQueue(this);
+#else
+  chip_select.setDigit(digit);
+  StaticSprite& sprite = drawImage(digit);
+  sprite.pushSprite(0, 0);
 #endif
-    sprite.pushSprite(0,0);
+
+#ifdef DEBUG_OUTPUT
+  Serial.printf("Draw image took %d ms\n", millis() - start);
+#endif
+
+  if (statusSet && statusSprite != NULL) {
+    flushStripQueue(this);
+    chip_select.setDigit(digit);
     drawStatus(digit);
   }
 }
@@ -825,13 +1036,10 @@ uint16_t rotate_right(uint16_t value, int count) {
   return (value >> count) | (value << (16 - count));
 }
 
-// These BMP functions are stolen directly from the TFT_SPIFFS_BMP example in the TFT_eSPI library.
-// Unfortunately, they aren't part of the library itself, so I had to copy them.
-// I've modified DrawImage to buffer the whole image at once instead of doing it line-by-line.
 bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
   uint32_t bmpStart, headerSize, paletteSize = 0;
-  int16_t w, h, row, col;
-  uint16_t  r, g, b, bitDepth;
+  int16_t w, h;
+  uint16_t bitDepth;
   
   // First two bytes should already have been read
   bmpFile.seek(8, fs::SeekCur); // Skip file size and a reserved word
@@ -840,8 +1048,6 @@ bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
   int32_t bmpWidth = read32(bmpFile); // width
   int32_t bmpHeight = read32(bmpFile); // height, negative if the rows are top down
 
-  // Images come from uploaded archives so don't trust the header. Anything bigger than
-  // the display would overflow the row buffers in LoadImageBytesIntoSprite().
   if (bmpWidth <= 0 || bmpWidth > TFT_WIDTH || bmpHeight == 0 || abs(bmpHeight) > TFT_HEIGHT) {
     return false;
   }
@@ -867,16 +1073,6 @@ bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
 
   int32_t compression = read32(bmpFile);
 
-#ifdef DEBUG_OUTPUT
-  Serial.print("image W, H, BPP: ");
-  Serial.print(w); 
-  Serial.print(", "); 
-  Serial.print(h);
-  Serial.print(", "); 
-  Serial.println(bitDepth);
-  Serial.print("dimming: ");
-  Serial.println(dimming);
-#endif
   uint32_t *palette = NULL;
   MaskData maskData;
   if (bitDepth <= 8) // 1,2,4,8 bit bitmap: read color palette
@@ -885,28 +1081,25 @@ bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
     paletteSize = read32(bmpFile);
     if (paletteSize == 0) paletteSize = 1 << bitDepth; // if 0, size is 2^bitDepth
     if (paletteSize > (1u << bitDepth)) {
-      return false;   // A pixel can't index more colors than this
+      return false;
     }
 
-    // On the heap because the clock task doesn't have 1K of stack to spare. Room for every
-    // color a pixel can index, even if the palette is shorter.
     palette = (uint32_t*)calloc(1 << bitDepth, sizeof(uint32_t));
     if (palette == NULL) {
       return false;
     }
 
     if (compression == 3) {
-      bmpFile.seek(14 + 12 + headerSize); // start of color palette
+      bmpFile.seek(14 + 12 + headerSize);
     } else if (compression == 6) {
-      bmpFile.seek(14 + 16 + headerSize); // start of color palette
+      bmpFile.seek(14 + 16 + headerSize);
     } else {
-      bmpFile.seek(14 + headerSize); // start of color palette
+      bmpFile.seek(14 + headerSize);
     }
     for (uint16_t i = 0; i < paletteSize; i++) {
       palette[i] = read32(bmpFile);
     }
   } else if (bitDepth == 16) {
-    // Seek past some data
     bmpFile.seek(20, fs::SeekCur);
     if (bmpFile.position() != bmpStart) {
       maskData.rMask = read32(bmpFile);
@@ -915,16 +1108,10 @@ bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
       maskData.gShift = (calc_shift(maskData.gMask) - (6 - __builtin_popcount(maskData.gMask))) % 16;
       maskData.bMask = read32(bmpFile);
       maskData.bShift = (calc_shift(maskData.bMask) - (5 - __builtin_popcount(maskData.bMask))) % 16;
-      if (maskData.gMask != 0x07e0) {  // 0x07e0 is the green mask for RGB565
-        // We have either ARGB4444 or ARGB1555
+      if (maskData.gMask != 0x07e0) {
         maskData.aMask = read32(bmpFile);
         maskData.aShift = calc_shift(maskData.aMask);
       }
-#ifdef DEBUG_OUTPUT
-      Serial.printf("rMask=%04x, rShift=%04x, gMask=%04x, gShift=%04x, bMask=%04x, bShift=%04x, aMask=%04x, aShift=%04x\n",
-        maskData.rMask, maskData.rShift, maskData.gMask, maskData.gShift, maskData.bMask, maskData.bShift, maskData.aMask, maskData.aShift
-      );
-#endif
     }
   }
 
@@ -939,22 +1126,12 @@ bool TFTs::LoadBMPImageIntoBuffer(fs::File &bmpFile) {
 bool TFTs::LoadCLKImageIntoBuffer(fs::File &clkFile) {
   int16_t w, h;
 
-  // First two bytes should already have been read
   w = read16(clkFile);
   h = read16(clkFile);
 
-  // Don't trust the header, see LoadBMPImageIntoBuffer()
   if (w <= 0 || w > TFT_WIDTH || h <= 0 || h > TFT_HEIGHT) {
     return false;
   }
-#ifdef DEBUG_OUTPUT
-  Serial.print("image W, H: ");
-  Serial.print(w); 
-  Serial.print(", "); 
-  Serial.println(h);
-  Serial.print("dimming: ");
-  Serial.println(dimming);
-#endif
 
   MaskData maskData;
 
@@ -969,10 +1146,6 @@ uint16_t TFTs::dimColor(uint16_t color) {
     return color;
   }
 
-#define TFT_RED         0xF800      /* 255,   0,   0 */
-
-  // 16 BPP pixel format: R5, G6, B5 ; bin: RRRR RGGG GGGB BBBB
-  // align to 8-bit value (MSB left aligned)
   uint16_t r, g, b;
 
   r = color >> 11;
@@ -1017,119 +1190,108 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
   x += imgXOffset;
   y += imgYOffset;
 
-  uint32_t outputBufferSize = w * 2;
-  if (outputBufferSize < rowSize) {
-    outputBufferSize = rowSize; // So that input and output buffer can be the same. Basically for bitDepth >= 16
-  }
-  uint8_t outputBuffer[outputBufferSize];
-  uint8_t alphaBuffer[w];
-
-  uint32_t inputBufferSize = rowSize;
-  uint8_t *inputBuffer = outputBuffer;
-
-  if (bitDepth < 16) {
-    inputBuffer = (uint8_t*)malloc(inputBufferSize);
-    if (inputBuffer == NULL) {
-      return false;
-    }
-  }
-
   uint8_t opaque = rotate_right(pMaskData->aMask, pMaskData->aShift);
   if (bitDepth == 1 && monochromeColor >= 0) {
     opaque = 1;
   }
-#ifdef DEBUG_OUTPUT
-  Serial.printf("image w=%d, h=%d, dimming=%d, rowSize=%d, reversed=%d, inputBufferSize=%d, outputBufferSize=%d\n", w, h, dimming, rowSize, reversed, inputBufferSize, outputBufferSize);
-  Serial.printf("bitDepth=%d, opaque=%d, aMask=%04x, aShift=%d\n", bitDepth, opaque, pMaskData->aMask, pMaskData->aShift);
-#endif
+
   StaticSprite& sprite = getSprite();
-  bool leaveBackground = opaque != 0;
-  leaveBackground = leaveBackground || (w == TFT_WIDTH && h == TFT_HEIGHT);
-  if (!leaveBackground) {
-    sprite.fillSprite(0);
-  }
-  
   bool oldSwapBytes = sprite.getSwapBytes();
   sprite.setSwapBytes(true);
 
-  // 0,0 coordinates are top left
-  // dimColor() takes a uint16_t, so keep -1 meaning 'use the palette'
   int oneBitColor = monochromeColor >= 0 ? dimColor(monochromeColor) : -1;
 
-  for (int row = 0; row < h; row++) {
-    size_t read = file.read(inputBuffer, inputBufferSize);
-    if (read != inputBufferSize) {
-#ifdef DEBUG_OUTPUT
-      Serial.println("Bytes read, bytes asked for:");
-      Serial.print(read);
-      Serial.print(", ");
-      Serial.println(inputBufferSize);
-#endif
-      break;
-    }
-    
-    // Colors are already in 16-bit R5, G6, B5 format
 #ifdef DIM_WITH_TFT_BACKLIGHT_PIN
-    if (
-      bitDepth != 16
-      || pMaskData->aMask != 0
+  const bool needsConversion =
+    bitDepth != 16
+    || pMaskData->aMask != 0
 #ifdef TFTS_FX
-      || IPSClock::getFx() != IPSClock::NONE
+    || IPSClock::getFx() != IPSClock::NONE
 #endif
-    ) {
+    ;
 #else
-    if (
-      dimming != 255
-      || bitDepth != 16
-      || pMaskData->aMask != 0
+  const bool needsConversion =
+    dimming != 255
+    || bitDepth != 16
+    || pMaskData->aMask != 0
 #ifdef TFTS_FX
-      || TFTs::getFx() != NONE
+    || TFTs::getFx() != NONE
 #endif
-    ) {
+    ;
 #endif
-      uint8_t*  inputPtr = inputBuffer;
 
-      for (int col = 0; col < w; col++)
-      {
-        uint16_t r, g, b;
+  // Can we stream directly out of rotating strip slots in output_buffer?
+  // Enabled whenever showDigit() invoked drawImage() for a direct-to-screen
+  // image (no off-screen alpha compositing onto a prior background).
+  const bool useStripRing = streamToDisplay && (opaque == 0);
+
+  if (!useStripRing) {
+    // Full-screen canvas mode (e.g., Weather.cpp background + alpha icon + text):
+    // wait for any prior DMA from output_buffer before mutating the canvas.
+    flushStripQueue(this);
+
+    bool leaveBackground = (opaque != 0) || (w == TFT_WIDTH && h == TFT_HEIGHT);
+    if (!leaveBackground) {
+      sprite.fillSprite(0);
+    }
+  }
+
+  // Read multi-row chunks from LittleFS to avoid per-row VFS overhead
+  const int chunkRows = kStripMaxLines;
+  const size_t chunkBytes = (size_t)rowSize * chunkRows;
+  uint8_t *fileChunkBuf = (uint8_t*)malloc(chunkBytes);
+  uint8_t outputRowBuf[TFT_WIDTH * 2];
+  uint8_t alphaBuffer[TFT_WIDTH];
+
+  if (fileChunkBuf == NULL) {
+    sprite.setSwapBytes(oldSwapBytes);
+    return false;
+  }
+
+  // Helper lambda to decode a single row into the currently targeted sprite window
+  auto decodeAndBlitRow = [&](const uint8_t *rowInput, int targetSpriteRow) {
+    const uint8_t *rowOutPtr = rowInput;
+
+    if (needsConversion) {
+      const uint8_t *inputPtr = rowInput;
+      for (int col = 0; col < w; col++) {
+        uint16_t r = 0, g = 0, b = 0;
         uint32_t c = 0;
         int pixel = 0;
 
         switch (bitDepth) {
           case 32:
             inputPtr++;
+            // fallthrough
           case 24:
             b = *inputPtr++;
             g = *inputPtr++;
             r = *inputPtr++;
             break;
-          case 16:
-            {
-              uint16_t pix;
-              ((uint8_t *)&pix)[0] = inputBuffer[col*2]; // LSB
-              ((uint8_t *)&pix)[1] = inputBuffer[col*2+1]; // MSB
+          case 16: {
+            uint16_t pix;
+            ((uint8_t *)&pix)[0] = rowInput[col * 2];
+            ((uint8_t *)&pix)[1] = rowInput[col * 2 + 1];
 
-              // align to 8-bit value (MSB left aligned)
-              r = rotate_right((pix & pMaskData->rMask), pMaskData->rShift);
-              g = rotate_right((pix & pMaskData->gMask), pMaskData->gShift);
-              b = rotate_right((pix & pMaskData->bMask), pMaskData->bShift);
-              if (opaque != 0) {
-                alphaBuffer[col] = rotate_right((pix & pMaskData->aMask), pMaskData->aShift) * 255 / opaque;
-              }
+            r = rotate_right((pix & pMaskData->rMask), pMaskData->rShift);
+            g = rotate_right((pix & pMaskData->gMask), pMaskData->gShift);
+            b = rotate_right((pix & pMaskData->bMask), pMaskData->bShift);
+            if (opaque != 0) {
+              alphaBuffer[col] = rotate_right((pix & pMaskData->aMask), pMaskData->aShift) * 255 / opaque;
             }
             break;
+          }
           case 8:
             c = palette[*inputPtr++];
             b = (c >> 3) & 0x1f; g = (c >> 10) & 0x3f; r = (c >> 19) & 0x1f;
-            // b = c & 0xff; g = (c >> 8) & 0xff; r = (c >> 16) & 0xff;
             break;
           case 4:
-            c = palette[(*inputPtr >> ((col & 0x01)?0:4)) & 0x0F];
+            c = palette[(*inputPtr >> ((col & 0x01) ? 0 : 4)) & 0x0F];
             if (col & 0x01) inputPtr++;
             b = (c >> 3) & 0x1f; g = (c >> 10) & 0x3f; r = (c >> 19) & 0x1f;
             break;
           case 2:
-            pixel = (*inputPtr >> ((3 - (col & 0x03))<< 1)) & 0x03;
+            pixel = (*inputPtr >> ((3 - (col & 0x03)) << 1)) & 0x03;
             if ((col & 0x03) == 0x03) inputPtr++;
             c = palette[pixel];
             b = (c >> 3) & 0x1f; g = (c >> 10) & 0x3f; r = (c >> 19) & 0x1f;
@@ -1153,8 +1315,6 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
         }
 #ifdef TFTS_FX
         if (TFTs::getFx() == IPSClock::GREYSCALE) {
-          // convert to greyscale
-          // if they were all 8 bit: uint8_t grey = r * 299 + g * 587 + b * 114 / 1000;
           uint16_t grey = (((r * 598) + 299) + (g * 587) + ((b * 228) + 114)) / 1000;
           r = grey >> 1;
           g = grey;
@@ -1164,50 +1324,155 @@ bool TFTs::LoadImageBytesIntoSprite(int16_t w, int16_t h, uint8_t bitDepth, int1
           b = (b * (oneBitColor & 0x1f)) / 31;
         }
 #endif
-#ifndef DIM_WITH_TFT_BACKLIGHT_PIN        
+#ifndef DIM_WITH_TFT_BACKLIGHT_PIN
         if (dimming != 255 && bitDepth != 1) {
-          r *= dimming;
-          g *= dimming;
-          b *= dimming;
-          r = r >> 8;
-          g = g >> 8;
-          b = b >> 8;
+          r = (r * dimming) >> 8;
+          g = (g * dimming) >> 8;
+          b = (b * dimming) >> 8;
         }
 #endif
-        // convert to RGB565
         uint16_t finalPixel = (r << 11) | (g << 5) | b;
-        outputBuffer[col*2+1] = finalPixel >> 8;
-        outputBuffer[col*2] = finalPixel & 0xff;
+        outputRowBuf[col * 2 + 1] = finalPixel >> 8;
+        outputRowBuf[col * 2] = finalPixel & 0xff;
+      }
+      rowOutPtr = outputRowBuf;
+    }
+
+    if (opaque != 0) {
+      sprite.pushImageWithAlpha(x, targetSpriteRow, w, 1, (uint16_t*)rowOutPtr, alphaBuffer, 255);
+    } else {
+      sprite.pushImage(x, targetSpriteRow, w, 1, (uint16_t*)rowOutPtr);
+    }
+  };
+
+  if (useStripRing) {
+    // -----------------------------------------------------------------------
+    // Ring-Buffered Strip Streaming:
+    // Claim the next free strip slot in output_buffer (blocking ONLY if that
+    // specific slot is still actively being transmitted by DMA from a prior
+    // image or earlier strip), fill it, and immediately enqueue it for DMA.
+    // -----------------------------------------------------------------------
+    const bool fullScreenOpaque = (w == TFT_WIDTH && h == TFT_HEIGHT && x == 0 && y == 0);
+    const int stripLines = kStripMaxLines;
+
+    // If the image doesn't cover the full screen, clear top/bottom border bands
+    if (!fullScreenOpaque && y > 0) {
+      for (int topY = 0; topY < y; topY += stripLines) {
+        int lines = std::min(stripLines, y - topY);
+        uint8_t slot = nextWriteSlot;
+        nextWriteSlot = (nextWriteSlot + 1) % DMA_STRIP_COUNT;
+        waitForSlotFree(this, slot);
+        memset(slotPtr(slot), 0, (size_t)TFT_WIDTH * lines * sizeof(uint16_t));
+        enqueueStripJob(this, streamTargetDigit, slot, 0, topY, TFT_WIDTH, lines);
       }
     }
 
-    int spriteRow = reversed ? (h-row-1) + y : row + y;
-    if (opaque != 0) {
-      sprite.pushImageWithAlpha(x, spriteRow, w, 1, (uint16_t*)outputBuffer, alphaBuffer, 255);
-    } else {
-      sprite.pushImage(x, spriteRow, w, 1, (uint16_t*)outputBuffer);
+    // Stream image rows in strip-sized batches
+    for (int rowBase = 0; rowBase < h; rowBase += stripLines) {
+      int lines = std::min(stripLines, h - rowBase);
+      size_t bytesToRead = (size_t)rowSize * lines;
+
+      // Read next strip from LittleFS BEFORE waiting on the slot so flash I/O
+      // overlaps with the currently-transmitting DMA strip!
+      size_t bytesRead = file.read(fileChunkBuf, bytesToRead);
+      int actualLines = bytesRead / rowSize;
+      if (actualLines <= 0) {
+        break;
+      }
+
+      uint8_t slot = nextWriteSlot;
+      nextWriteSlot = (nextWriteSlot + 1) % DMA_STRIP_COUNT;
+
+      // Only block if THIS specific strip slot is still busy on DMA
+      waitForSlotFree(this, slot);
+
+      uint16_t *slotBase = slotPtr(slot);
+      if (!fullScreenOpaque) {
+        memset(slotBase, 0, (size_t)TFT_WIDTH * actualLines * sizeof(uint16_t));
+      }
+
+      // Point StaticSprite temporarily at this strip slot so pushImage() writes into it
+      sprite.setImg(slotBase);
+      sprite.setImg8((uint8_t*)slotBase);
+      sprite.setIheight(actualLines);
+      sprite.setDheight(actualLines);
+      sprite.setViewport(0, 0, TFT_WIDTH, actualLines);
+
+      for (int r = 0; r < actualLines; r++) {
+        int localRow = reversed ? (actualLines - 1 - r) : r;
+        decodeAndBlitRow(fileChunkBuf + (size_t)r * rowSize, localRow);
+      }
+
+      // Compute destination Y on the target screen
+      int destY = reversed
+        ? (y + h - rowBase - actualLines)
+        : (y + rowBase);
+
+      // Enqueue this strip for DMA and immediately move on to reading the next strip
+      // (or the next digit's file!) without waiting for this strip to finish sending.
+      enqueueStripJob(this, streamTargetDigit, slot, 0, destY, TFT_WIDTH, actualLines);
+      serviceStripQueue(this);
+
+      if (actualLines < lines) {
+        break;
+      }
+    }
+
+    if (!fullScreenOpaque && (y + h) < TFT_HEIGHT) {
+      for (int botY = y + h; botY < TFT_HEIGHT; botY += stripLines) {
+        int lines = std::min(stripLines, TFT_HEIGHT - botY);
+        uint8_t slot = nextWriteSlot;
+        nextWriteSlot = (nextWriteSlot + 1) % DMA_STRIP_COUNT;
+        waitForSlotFree(this, slot);
+        memset(slotPtr(slot), 0, (size_t)TFT_WIDTH * lines * sizeof(uint16_t));
+        enqueueStripJob(this, streamTargetDigit, slot, 0, botY, TFT_WIDTH, lines);
+      }
+    }
+
+    // Restore StaticSprite full-screen geometry
+    sprite.setImg8(StaticSprite::output_buffer);
+    sprite.setImg((uint16_t*)StaticSprite::output_buffer);
+    sprite.setIheight(TFT_HEIGHT);
+    sprite.setDheight(TFT_HEIGHT);
+    sprite.setViewport(0, 0, TFT_WIDTH, TFT_HEIGHT);
+  } else {
+    // -----------------------------------------------------------------------
+    // Full-Canvas Compositing Path (Weather.cpp, alpha overlays, etc.)
+    // -----------------------------------------------------------------------
+    for (int rowBase = 0; rowBase < h; rowBase += chunkRows) {
+      int lines = std::min(chunkRows, h - rowBase);
+      size_t bytesToRead = (size_t)rowSize * lines;
+      size_t bytesRead = file.read(fileChunkBuf, bytesToRead);
+      int actualLines = bytesRead / rowSize;
+      if (actualLines <= 0) {
+        break;
+      }
+
+      for (int r = 0; r < actualLines; r++) {
+        int row = rowBase + r;
+        int spriteRow = reversed ? (h - row - 1) + y : row + y;
+        decodeAndBlitRow(fileChunkBuf + (size_t)r * rowSize, spriteRow);
+      }
+
+      if (actualLines < lines) {
+        break;
+      }
     }
   }
 
+  free(fileChunkBuf);
   sprite.setSwapBytes(oldSwapBytes);
-
-  if (bitDepth < 16) {
-    free(inputBuffer);
-  }
-
   return true;
 }
 
 bool TFTs::LoadImageIntoBuffer(const char* filename) {
-  //waitDMA();
   bool loaded = false;
 
   // No exists() check first, it opens the file too
   fs::File file = fs->open(filename, "r");
   if (file) {
-    // The C library would read it through a 4 KB buffer, for every digit that changes. Its rows are a few
-    // hundred bytes, and LittleFS has its own 512 byte cache.
-    file.setBufferSize(512);
+    // Allow larger chunk reads for multi-row strip streaming
+    file.setBufferSize(4096);
     uint16_t magic = read16(file);
 
     if (magic == 0x4B43) { // look for "CK" header
@@ -1222,7 +1487,12 @@ bool TFTs::LoadImageIntoBuffer(const char* filename) {
   }
 
   if (!loaded) {
+    flushStripQueue(this);
     getSprite().fillSprite(0);
+    if (streamToDisplay && streamTargetDigit != 0xFF) {
+      chip_select.setDigit(streamTargetDigit);
+      getSprite().pushSprite(0, 0);
+    }
   }
   return loaded;
 }
@@ -1234,9 +1504,6 @@ StaticSprite& TFTs::drawImage(uint8_t digit) {
   char filename[255];
 
   yield();
-
-  waitDMA();
-  chip_select.setDigit(digit);
 
   if (showDigits == IPSClock::WEATHER) {
     strcpy(filename, "/ips/weather_cache/");

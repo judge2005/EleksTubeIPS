@@ -23,7 +23,7 @@ void Weather::drawDisplay(int index, int display, bool showDay) {
     
     char txt[10];
 
-    // Load 'space' glyph if any
+    // Load 'space' glyph into the full-screen canvas without sending to display
     tfts->setShowDigits(IPSClock::TIME);
     tfts->setImageJustification(TFTs::MIDDLE_CENTER);
     tfts->setDigit(SECONDS_ONES, "space", TFTs::no);
@@ -149,6 +149,9 @@ void Weather::drawDisplay(int index, int display, bool showDay) {
         sprite.drawString(txt, sprite.width()/2, sprite.height()-4);
     }
 
+    // Select the target display after any prior DMA has finished, then stream the composed frame
+    tfts->waitDMA();
+    tfts->chip_select.setDigit(indexToScreen[display]);
     sprite.pushSprite(0, 0);
 }
 
@@ -242,4 +245,3 @@ void Weather::loop(uint8_t dimming) {
         postDraw();
    }
 }
-

@@ -20,6 +20,10 @@ public:
   bool pushSprite(int32_t tx, int32_t ty, int32_t sx, int32_t sy, int32_t sw, int32_t sh);
   void pushImageWithTransparency(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint16_t transparentColor = 0);
   void pushImageWithAlpha(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t *data, uint8_t *alpha, uint8_t opaque);
+  void setImg(uint16_t *img) { _img = img; }
+  void setImg8(uint8_t *img) { _img8 = img; }
+  void setIheight(int32_t height) { _iheight = height; }
+  void setDheight(int32_t height) { _dheight = height; }
   void init();
 
   #ifdef PSRAM_SPRITE
@@ -75,11 +79,7 @@ public:
   void showDigit(uint8_t digit);
   StaticSprite& drawImage(uint8_t digit);
   StaticSprite& getSprite();
-  inline void waitDMA() {
-#ifdef USE_DMA
-    dmaWait();
-#endif
-  }
+  void waitDMA();
 
   void animateRain();
 
